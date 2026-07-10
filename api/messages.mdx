@@ -1,7 +1,7 @@
 ---
-title: "Messages API — Direct and Bulk Messaging"
+title: "PortalHub Messages API — Direct and Bulk Messaging"
 sidebarTitle: "Messages"
-description: "Send, receive, and manage direct and bulk messages between admins, advisors, and clients within the PortalHub platform."
+description: "Send, receive, and manage direct and bulk in-platform messages between admins, advisors, and clients within the PortalHub accounting portal."
 ---
 
 The Messages API powers all in-platform communication between users. Every message is stored in the `mensajes` table and is scoped by role-based access rules: a **Cliente** can only message their currently assigned **Asesor**; an **Asesor** can message the admin, other asesores, and only their actively assigned clients; an **Admin** can communicate with anyone.
@@ -263,7 +263,7 @@ curl -s -X POST \
 
 Broadcasts a message to multiple users in a single atomic transaction. Only **Admin** users may call this endpoint. Optionally scope recipients by role; if no `roles` array is supplied the message is sent to every user in the platform (roles 1, 2, and 3), excluding the sender.
 
-The server prepends `📢 ` to the `titulo` and concatenates the `contenido` to form the stored `contenido_texto`.
+The server composes the stored `contenido_texto` as `"📢 " + titulo + "\n\n" + contenido` (an emoji prefix, the subject, two newlines, then the body).
 
 **Required role:** Admin (id_rol = 1)
 

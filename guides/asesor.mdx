@@ -58,7 +58,7 @@ Use this endpoint (also available to advisors) to resolve client IDs into full e
 | `id_asesor` | Your `id_usuario` |
 | `motivo_cambio` | Reason the admin recorded when making the assignment |
 | `estado` | `activo` — only active assignments are shown in your view |
-| `fecha_inicio` | When the assignment was created |
+| `fecha_asignacion` | When the assignment was created |
 
 </Accordion>
 
@@ -82,7 +82,7 @@ Returns appointments ordered by `fecha_hora` descending. Each record includes:
 | `id_cliente` | int | Client who booked the appointment |
 | `fecha_hora` | datetime | Scheduled date and time |
 | `estado` | enum | `Programada` · `Reprogramada` · `Cancelada` |
-| `motivo_cancelacion` | varchar | Populated when an appointment is cancelled |
+| `motivo_cancelacion` | text | Populated when an appointment is cancelled |
 
 ### Rescheduling an Appointment
 

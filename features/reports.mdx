@@ -1,5 +1,5 @@
 ---
-title: "Accounting Reports and Dashboard KPIs"
+title: "Accounting Reports, Lifecycle States, and Dashboard KPIs"
 sidebarTitle: "Reports"
 description: "Create, publish, and archive typed accounting reports in PortalHub, and surface executive KPIs through the admin dashboard endpoint."
 ---
@@ -52,7 +52,7 @@ Reports follow a linear editorial workflow:
 | `Archivado` | Report has been superseded or retired; preserved for audit purposes |
 
 <Tip>
-When creating a report you may set the initial state to either `Borrador` or `Publicado`. The `Archivado` state is set through the update/edit endpoint once the report is no longer active.
+When creating a report via `crear.php` you may set the initial `estado` to either `Borrador` or `Publicado`. The `Archivado` state is only assignable through the update/edit endpoint — it cannot be set at creation time.
 </Tip>
 
 ## Creating a Report
@@ -194,20 +194,20 @@ Returns the complete record for a single report, including all fields. Subject t
 
 **Endpoint:** `GET modules/reportes/dashboard.php`
 
-The dashboard endpoint is restricted to `ROL_ADMIN` and aggregates executive-level key performance indicators for the admin panel. Typical metrics include:
+The dashboard endpoint is accessible to any authenticated user (`checkAuth()`) and aggregates platform-wide counts across users, appointments, accounting services, and payments into a single response.
 
 <CardGroup cols={2}>
-  <Card title="Active Clients" icon="users">
-    Count of users with `estado = 'activo'` and `id_rol = ROL_CLIENTE`.
+  <Card title="Users" icon="users">
+    Total, active, and inactive user counts, broken down by client and advisor roles.
   </Card>
-  <Card title="Pending Payments" icon="clock">
-    Sum and count of `pagos_facturacion` records with `estado_pago = 'Pendiente'`.
+  <Card title="Appointments" icon="calendar">
+    Total appointment count with separate counts for `Programada` and `Cancelada` states.
   </Card>
-  <Card title="Upcoming Appointments" icon="calendar">
-    Count of `citas` with `estado = 'Programada'` and `fecha_hora >= NOW()`.
+  <Card title="Accounting Services" icon="briefcase">
+    Total services with counts for `Pendiente`, `En proceso`, and `Completado` states.
   </Card>
-  <Card title="Published Reports" icon="chart-bar">
-    Count of `reportes` with `estado = 'Publicado'` for the current month.
+  <Card title="Payments" icon="credit-card">
+    Total payments with counts for `Pendiente` and `Aprobado` states, plus total `monto_total`.
   </Card>
 </CardGroup>
 
@@ -218,13 +218,32 @@ GET /modules/reportes/dashboard.php
 ```json
 {
   "status": 200,
-  "message": "KPIs obtenidos correctamente",
+  "message": "Reporte dashboard obtenido correctamente",
   "data": {
-    "clientes_activos": 47,
-    "pagos_pendientes": 12,
-    "monto_pendiente": "84500.00",
-    "citas_proximas": 8,
-    "reportes_publicados_mes": 5
+    "usuarios": {
+      "total": 52,
+      "activos": 47,
+      "inactivos": 5,
+      "clientes": 40,
+      "asesores": 10
+    },
+    "citas": {
+      "total": 128,
+      "programadas": 34,
+      "canceladas": 12
+    },
+    "servicios": {
+      "total": 95,
+      "pendientes": 18,
+      "en_proceso": 30,
+      "completados": 47
+    },
+    "pagos": {
+      "total": 110,
+      "pendientes": 22,
+      "aprobados": 75,
+      "monto_total": "312500.00"
+    }
   }
 }
 ```

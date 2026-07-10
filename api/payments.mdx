@@ -1,7 +1,7 @@
 ---
-title: "Payments and Invoicing API Reference"
+title: "Payments API — Invoicing and Payments in PortalHub"
 sidebarTitle: "Payments"
-description: "Register, retrieve, and update client payments and invoice statuses in PortalHub. Role-filtered listing, service validation, and controlled estado_pago transitions."
+description: "Register, retrieve, and update payment records in PortalHub. Role-filtered listing, service validation, and controlled estado_pago and factura transitions."
 ---
 
 The Payments API manages the `pagos_facturacion` table, which tracks monetary transactions between clients and the consultancy. Each payment record links a client, an optional accounting service (`servicios_contables`), a monetary amount, and two independent status fields: `estado_pago` (the payment collection status) and `estado_factura` (the invoicing status).
@@ -22,6 +22,10 @@ Clients can view their own payment history. Administrators and Asesors can see a
 <Note>
 `estado_pago` and `estado_factura` are independent fields. Updating `estado_pago` via `actualizar_estado.php` does not automatically change `estado_factura`. Manage each field separately if your workflow requires coordinating both.
 </Note>
+
+<Warning>
+The `estado_pago` ENUM values enforced at runtime by `actualizar_estado.php` are `Pendiente`, `Pagado`, and `Cancelado`. The `schema.sql` file defines this column as `ENUM('Pendiente','Registrado','Aprobado')`, which does not match the PHP validation logic. The values documented here reflect what the PHP application code accepts and validates. Align the database schema with the application code before deploying to production.
+</Warning>
 
 ---
 
@@ -238,11 +242,15 @@ curl -X GET "https://your-domain.com/backend/modules/pagos/detalle.php?id_pago=5
 
 ### Access control
 
-| Session role | Can view |
-|---|---|
-| `ROL_ADMIN` (`1`) | Any payment |
-| `ROL_ASESOR` (`2`) | Any payment |
-| `ROL_CLIENTE` (`3`) | Only payments where `id_cliente = session user` |
+<Warning>
+`detalle.php` reads the role from `$_SESSION['rol']`, but the login endpoint sets only `$_SESSION['id_rol']`. Because `$_SESSION['rol']` is never populated, the `ROL_CLIENTE` ownership check never triggers, and **any authenticated user can view any payment record** at runtime. The intended restriction for clients is listed below for reference.
+</Warning>
+
+| Session role | Intended access | Actual runtime behaviour |
+|---|---|---|
+| `ROL_ADMIN` (`1`) | Any payment | Any payment |
+| `ROL_ASESOR` (`2`) | Any payment | Any payment |
+| `ROL_CLIENTE` (`3`) | Only where `id_cliente = session user` | Any payment |
 
 ### Error responses
 

@@ -1,7 +1,7 @@
 ---
-title: "Document Repository and CFDI Validation"
+title: "PortalHub Document Upload, Versioning, and CFDI Validation"
 sidebarTitle: "Documents"
-description: "Upload, version, validate, and download accounting documents in PortalHub with CFDI detection and role-scoped access control."
+description: "Upload, version, and manage accounting documents in PortalHub with CFDI auto-detection, file type validation, and role-scoped access control."
 ---
 
 The document repository (`modules/documentos/`) is the central file store for the consultancy portal. Clients upload their accounting files, advisors and admins can attach documents to any assigned client's record, and every file is tracked with a version number so historical uploads are never silently overwritten. XML files receive an automatic CFDI validation flag on upload, supporting Mexican fiscal compliance workflows.
@@ -196,6 +196,30 @@ The `uploads/` directory is protected by an `.htaccess` file that prevents direc
 <Tip>
 Because disk filenames are randomized with `bin2hex(random_bytes(16))`, even if the `.htaccess` protection were bypassed, an attacker could not guess the path of a specific user's file.
 </Tip>
+
+## Registering Document Metadata Directly
+
+**Endpoint:** `modules/documentos/registrar.php`
+
+`registrar.php` is a lower-level utility for inserting a document record into the `documentos` table without a multipart file upload. It accepts values directly for `id_usuario_propietario`, `id_tipo_doc`, `ruta_archivo`, `version`, and `validacion_cfdi`, and returns the new `id_documento` on success. This script is intended for programmatic or batch-registration scenarios where the file has already been placed on disk by other means.
+
+```php
+$sql = "INSERT INTO documentos
+        (id_usuario_propietario, id_tipo_doc, ruta_archivo, version, validacion_cfdi)
+        VALUES (:id_usuario_propietario, :id_tipo_doc, :ruta_archivo, :version, :validacion_cfdi)";
+```
+
+## Deleting a Document
+
+**Endpoint:** `modules/documentos/eliminar.php`
+
+`eliminar.php` removes a document record from the `documentos` table by `id_documento`:
+
+```php
+$sql = "DELETE FROM documentos WHERE id_documento = :id_documento";
+```
+
+On success, the endpoint returns `200` with the message `"Documento eliminado correctamente"`. On database error it returns `500`.
 
 ## Post-Upload Notifications
 

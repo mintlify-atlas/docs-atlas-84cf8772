@@ -1,7 +1,7 @@
 ---
-title: "Users and Profiles API Reference"
+title: "Users API — Account Management and Profiles in PortalHub"
 sidebarTitle: "Users"
-description: "Manage user accounts, roles, and profile data in PortalHub. Admin-only user CRUD, status control, password reset with audit logging, and self-service profile endpoints."
+description: "Manage PortalHub user accounts and profiles. Admin-only CRUD, status control, password reset with audit logging, and self-service profile read and update."
 ---
 
 The Users API covers two closely related modules: **usuarios** (account management) and **perfil** (profile data). Account operations—creating, updating, disabling, and deleting users—are restricted to Administrators (role `1`). Profile reads and updates are available to any authenticated user acting on their own record.
@@ -475,6 +475,12 @@ curl -X GET https://your-domain.com/backend/modules/perfil/obtener.php \
 <ResponseField name="nombre_rol" type="string">
   Human-readable role name.
 </ResponseField>
+<ResponseField name="id_perfil" type="integer | null">
+  Auto-incremented primary key of the `perfiles` row. `null` if no profile row exists yet.
+</ResponseField>
+<ResponseField name="id_usuario" type="integer | null">
+  `id_usuario` from the `perfiles` row. Matches the session user. `null` if no profile row exists yet.
+</ResponseField>
 <ResponseField name="nombre_completo" type="string | null">
   Full name of the user.
 </ResponseField>
@@ -498,6 +504,9 @@ curl -X GET https://your-domain.com/backend/modules/perfil/obtener.php \
 </ResponseField>
 <ResponseField name="direccion_fiscal" type="string | null">
   Cliente-only field: fiscal address.
+</ResponseField>
+<ResponseField name="fecha_actualizacion" type="timestamp | null">
+  Timestamp of the last profile update. `null` if no profile row exists yet.
 </ResponseField>
 
 ### Error responses

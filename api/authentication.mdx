@@ -1,6 +1,6 @@
 ---
-title: "Authentication API — Login, Logout, Sessions"
-sidebarTitle: "Authentication API"
+title: "PortalHub Authentication API — Login, Sessions, CSRF"
+sidebarTitle: "Authentication"
 description: "Full reference for PortalHub auth endpoints: login, logout, session checks, CSRF tokens, password updates, and admin user registration."
 ---
 
@@ -157,7 +157,7 @@ curl -X POST http://localhost:8000/backend/modules/auth/logout.php \
 ```
 
 <Note>
-  After this call the server invokes `session_unset()`, `session_destroy()`, and overwrites the `PHPSESSID` cookie with an expiry in the past. The client's cookie jar will no longer contain a valid session identifier.
+  After this call the server invokes `session_destroy()` and overwrites the `PHPSESSID` cookie with an expiry in the past. The client's cookie jar will no longer contain a valid session identifier.
 </Note>
 
 ---
@@ -359,7 +359,15 @@ curl -X POST http://localhost:8000/backend/modules/auth/update_password.php \
 }
 ```
 
-```json 403 — Invalid or Missing CSRF Token
+```json 403 — Missing CSRF Token
+{
+  "status": 403,
+  "message": "Token CSRF faltante",
+  "data": null
+}
+```
+
+```json 403 — Invalid CSRF Token
 {
   "status": 403,
   "message": "Token CSRF inválido",

@@ -1,10 +1,10 @@
 ---
-title: "Appointments API — Schedule and Manage Citas"
+title: "Appointments API — Schedule and Manage Citas in PortalHub"
 sidebarTitle: "Appointments"
-description: "Schedule, reschedule, and cancel consulting appointments in PortalHub. Role-filtered listing, advisor conflict detection, and mandatory cancellation reasons."
+description: "Schedule, reschedule, and cancel consulting appointments in PortalHub. Role-scoped listing, advisor conflict detection, and required cancellation reasons."
 ---
 
-The Appointments API manages `citas` — scheduled consulting sessions between clients and advisors. All endpoints require an active session. The data returned by `listar.php` is automatically scoped to the caller's role: clients see only their own appointments, advisors see only appointments assigned to them, and administrators see every record.
+The Appointments API manages `citas` — scheduled consulting sessions between clients and advisors. All endpoints require an active session.
 
 Appointment times are stored and expected as MySQL `DATETIME` strings (`YYYY-MM-DD HH:MM:SS`). The server enforces advisor availability at the exact `fecha_hora` value — two appointments for the same advisor at the same timestamp will be rejected with HTTP 409.
 
@@ -19,22 +19,26 @@ Appointment times are stored and expected as MySQL `DATETIME` strings (`YYYY-MM-
 | `Cancelada` | The appointment was cancelled via `cancelar.php`. Cancelled appointments cannot be modified or re-cancelled. |
 
 <Note>
-The `estado` column is an `ENUM` defined in the `citas` table. The only valid values are the three listed above. The `modificar.php` endpoint does not currently update `estado` to `Reprogramada` automatically — that column is set to `Reprogramada` only if explicitly passed; reschedule logic sets the new `fecha_hora`.
+The `estado` column is an `ENUM` defined in the `citas` table. The only valid values are the three listed above. The `modificar.php` endpoint updates only the `fecha_hora` column — it never modifies `estado`. An appointment rescheduled via `modificar.php` retains its existing `estado` value (e.g., `Programada`).
 </Note>
 
 ---
 
 ## GET /backend/modules/citas/listar.php
 
-Return appointments ordered by `fecha_hora DESC`. Results are scoped by the caller's role automatically — no filter parameters are required or accepted.
+Return appointments ordered by `fecha_hora DESC`.
 
 **Authentication:** Any authenticated user (`checkAuth`)
 
-| Caller role | Records returned |
-|---|---|
-| `ROL_ADMIN` (`1`) | All appointments in the system |
-| `ROL_ASESOR` (`2`) | Only appointments where `id_asesor = session user` |
-| `ROL_CLIENTE` (`3`) | Only appointments where `id_cliente = session user` |
+<Warning>
+`listar.php` reads the role from `$_SESSION['rol']`, but the login endpoint sets only `$_SESSION['id_rol']`. Because `$_SESSION['rol']` is never populated, the role filter conditions never match and **all authenticated users receive all appointments in the system**, regardless of role. The intended scoping below reflects the design intent; the actual runtime behaviour returns all records to every caller.
+</Warning>
+
+| Caller role | Intended records | Actual runtime behaviour |
+|---|---|---|
+| `ROL_ADMIN` (`1`) | All appointments | All appointments |
+| `ROL_ASESOR` (`2`) | Only where `id_asesor = session user` | All appointments |
+| `ROL_CLIENTE` (`3`) | Only where `id_cliente = session user` | All appointments |
 
 ### Request
 
@@ -155,13 +159,13 @@ curl -X POST https://your-domain.com/backend/modules/citas/crear.php \
 
 ## POST /backend/modules/citas/modificar.php
 
-Reschedule an existing appointment by updating its `fecha_hora`. The endpoint enforces ownership: a client may only modify their own appointments, and an advisor may only modify appointments assigned to them. Cancelled appointments cannot be rescheduled.
+Reschedule an existing appointment by updating its `fecha_hora`. Cancelled appointments cannot be rescheduled.
 
 **Authentication:** Any authenticated user (`checkAuth`)
 
-<Tip>
-Admins (role `1`) bypass the ownership check and can reschedule any appointment.
-</Tip>
+<Warning>
+`modificar.php` reads the role from `$_SESSION['rol']`, but the login endpoint sets only `$_SESSION['id_rol']`. Because `$_SESSION['rol']` is never populated, the ownership checks for `ROL_CLIENTE` and `ROL_ASESOR` never trigger, and **any authenticated user can reschedule any appointment** at runtime. The ownership table below reflects the design intent only.
+</Warning>
 
 ### Request body
 
@@ -191,9 +195,11 @@ curl -X POST https://your-domain.com/backend/modules/citas/modificar.php \
 ```
 </CodeGroup>
 
-### Ownership rules
+### Ownership rules (design intent)
 
-| Session role | Can modify |
+Due to the `$_SESSION['rol']` bug described above, these checks do not fire at runtime. They represent the intended access control logic.
+
+| Session role | Intended access |
 |---|---|
 | `ROL_ADMIN` (`1`) | Any appointment |
 | `ROL_ASESOR` (`2`) | Only appointments where `id_asesor` matches the session user |
@@ -224,6 +230,10 @@ Cancel an appointment by setting its `estado` to `"Cancelada"` and recording a m
 Both `id_cita` and `motivo_cancelacion` are required. The cancellation reason is stored as free text in the `citas` table and is visible to all parties who can read the appointment.
 </Note>
 
+<Warning>
+`cancelar.php` reads the role from `$_SESSION['rol']`, but the login endpoint sets only `$_SESSION['id_rol']`. Because `$_SESSION['rol']` is never populated, the ownership checks for `ROL_CLIENTE` and `ROL_ASESOR` never trigger, and **any authenticated user can cancel any appointment** at runtime. The ownership table below reflects the design intent only.
+</Warning>
+
 ### Request body
 
 <ParamField body="id_cita" type="integer" required>
@@ -252,9 +262,11 @@ curl -X POST https://your-domain.com/backend/modules/citas/cancelar.php \
 ```
 </CodeGroup>
 
-### Ownership rules
+### Ownership rules (design intent)
 
-| Session role | Can cancel |
+Due to the `$_SESSION['rol']` bug described above, these checks do not fire at runtime. They represent the intended access control logic.
+
+| Session role | Intended access |
 |---|---|
 | `ROL_ADMIN` (`1`) | Any appointment |
 | `ROL_ASESOR` (`2`) | Only appointments where `id_asesor` matches the session user |

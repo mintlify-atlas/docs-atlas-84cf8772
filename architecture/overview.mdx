@@ -1,7 +1,7 @@
 ---
 title: "PortalHub Architecture Overview & Project Structure"
 sidebarTitle: "Overview"
-description: "A complete walkthrough of PortalHub's three-tier design — static frontend, PHP module backend, and MySQL database — including request flow and shared utilities."
+description: "PortalHub's three-tier design: static frontend, PHP-FPM backend, and MySQL database — with request flow, all 13 modules, and shared utility reference."
 ---
 
 PortalHub is built on a classic three-tier architecture: a static HTML/CSS/JavaScript frontend communicates with a PHP-FPM backend via JSON API calls, and all persistent data lives in a MySQL database. Each layer has a clearly defined responsibility, making the system easy to extend, debug, and containerise with Docker Compose.
@@ -121,7 +121,7 @@ Each subdirectory of `backend/modules/` owns a single business domain. Individua
 
 Every API call follows the same path through the stack:
 
-```
+```text
 Browser  →  Nginx (reverse proxy)  →  PHP-FPM  →  PDO  →  MySQL
                                          │
                                     auth middleware
@@ -219,14 +219,14 @@ These two helpers are called at the top of every write endpoint before any datab
   <Card
     title="Database Schema"
     icon="table"
-    href="/architecture/database-schema"
+    href="architecture/database-schema"
   >
     Full column-level documentation for all 15 tables, including types, nullability, constraints, and foreign keys.
   </Card>
   <Card
     title="Roles & Permissions"
     icon="shield-check"
-    href="/architecture/roles-permissions"
+    href="architecture/roles-permissions"
   >
     Role definitions, middleware code, the full permissions matrix, and session-security details.
   </Card>

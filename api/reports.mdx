@@ -7,16 +7,16 @@ description: "Create and retrieve accounting reports, view the executive KPI das
 The Reports API covers four distinct resource groups: **accounting reports** authored by Asesores, an **executive KPI dashboard** aggregating platform-wide metrics for Admins, **announcements** broadcast to all authenticated users, and **advisor ratings** submitted by Clientes. All data is read from the live MySQL database with no caching layer.
 
 <Note>
-  Role IDs: **Admin = 1**, **Asesor = 2**, **Cliente = 3**. The `crear.php` endpoint for reports is restricted to the Asesor role; the dashboard is open to any authenticated user but its data is most relevant to Admins.
+  Role IDs: **Admin = 1**, **Asesor = 2**, **Cliente = 3**. The `crear.php` endpoint for reports is restricted to the Asesor role; the list, detail, and dashboard endpoints are open to any authenticated user.
 </Note>
 
 ---
 
 ## GET /backend/modules/reportes/listar.php
 
-Returns the list of accounting reports. **Admin** users see every report in the system; **Asesor** users see only the reports they authored (`id_asesor = session user`). The Asesor filter is applied automatically server-side.
+Returns the list of accounting reports. **Admin** and **Cliente** users see every report in the system; **Asesor** users see only the reports they authored (`id_asesor = session user`). The Asesor filter is applied automatically server-side.
 
-**Required role:** Admin or Asesor (id_rol = 1 or 2)
+**Required role:** Any authenticated user
 
 **Query parameters:** None
 

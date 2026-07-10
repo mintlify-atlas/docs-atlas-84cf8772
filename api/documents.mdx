@@ -1,7 +1,7 @@
 ---
 title: "Documents API — Upload, Download, and Version Files"
 sidebarTitle: "Documents"
-description: "Upload, retrieve, download, and delete client documents in PortalHub. Supports automatic versioning, CFDI/XML detection, and role-based access to assigned client files."
+description: "Upload, retrieve, and download client documents in PortalHub. Automatic versioning, CFDI/XML detection, and role-scoped access to assigned client files."
 ---
 
 The Documents API manages the `documentos` table, which stores file metadata and references physical files in the `uploads/` directory on the server. Every file upload is scanned for a valid MIME type, versioned automatically by original filename and document type, and linked to a client owner (`id_usuario_propietario`).
@@ -9,7 +9,7 @@ The Documents API manages the `documentos` table, which stores file metadata and
 Two distinct operations exist for adding a document to the system:
 
 - **`subir.php`** — a full multipart upload that physically moves a file to disk, performs security checks, and inserts a database record in one step.
-- **`registrar.php`** — a utility endpoint that inserts metadata for a document whose file is already present on the server. Useful for backfill or administrative operations.
+- **`registrar.php`** — a hardcoded server-side seed script that inserts a single document record with fixed values. It is not a callable HTTP endpoint; see its section below for details.
 
 ---
 
@@ -219,46 +219,17 @@ curl -X POST https://your-domain.com/backend/modules/documentos/subir.php \
 
 ---
 
-## POST /backend/modules/documentos/registrar.php
+## /backend/modules/documentos/registrar.php
 
-Insert a document metadata record directly into the `documentos` table. The referenced file must already exist on the server. This endpoint does not authenticate via session and is intended for administrative or seeding use — it should not be exposed to end-users in production.
+`registrar.php` is a **hardcoded server-side seed script**, not an HTTP API endpoint. It inserts a single document record with values that are set as PHP variables directly in the source file (`$id_usuario_propietario = 1`, `$id_tipo_doc = 1`, `$ruta_archivo = "uploads/factura1.pdf"`, `$version = 1`, `$validacion_cfdi = 1`). It does not read from `$_GET`, `$_POST`, or `php://input`, and it does not call `checkAuth()` or `checkRole()`.
 
 <Warning>
-`registrar.php` does not call `checkAuth()` or `checkRole()`. Restrict access to this endpoint at the web server level (e.g., via IP allowlist or `.htaccess`) in production deployments.
+`registrar.php` is not a callable HTTP endpoint. It is a utility script intended to be run directly on the server (e.g., via CLI or a one-time web request) to seed a specific hardcoded record. Do not expose it to end-users. To insert document records programmatically, use `subir.php` instead.
 </Warning>
 
-### Request body
+When executed, it inserts one row into `documentos` using the hardcoded values and returns:
 
-<ParamField body="id_usuario_propietario" type="integer" required>
-  The `id_usuario` of the client who owns this document.
-</ParamField>
-<ParamField body="id_tipo_doc" type="integer" required>
-  Foreign key to `cat_tipos_documentos`.
-</ParamField>
-<ParamField body="ruta_archivo" type="string" required>
-  Server-relative path to the existing file (e.g., `"uploads/factura1.pdf"`).
-</ParamField>
-<ParamField body="version" type="integer" required>
-  Version number to assign to this record.
-</ParamField>
-<ParamField body="validacion_cfdi" type="integer" required>
-  Set to `1` for XML/CFDI files, `0` for all other types.
-</ParamField>
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://your-domain.com/backend/modules/documentos/registrar.php \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id_usuario_propietario": 1,
-    "id_tipo_doc": 1,
-    "ruta_archivo": "uploads/factura1.pdf",
-    "version": 1,
-    "validacion_cfdi": 0
-  }'
-```
-
-```json Response 201
+```json
 {
   "status": 201,
   "message": "Documento registrado correctamente",
@@ -267,13 +238,8 @@ curl -X POST https://your-domain.com/backend/modules/documentos/registrar.php \
   }
 }
 ```
-</CodeGroup>
 
-### Error responses
-
-| HTTP | Message |
-|---|---|
-| `500` | Error al registrar documento |
+On failure it returns HTTP 500 with `"Error al registrar documento"`.
 
 ---
 
@@ -322,37 +288,21 @@ curl -X GET "https://your-domain.com/backend/modules/documentos/descargar.php?id
 
 ---
 
-## POST /backend/modules/documentos/eliminar.php
+## /backend/modules/documentos/eliminar.php
 
-Delete a document record from the database by its `id_documento`. This endpoint does not authenticate via session and does not remove the physical file from the `uploads/` directory.
+`eliminar.php` is a **hardcoded server-side utility script**, not an HTTP API endpoint. The target record ID is set as a PHP variable directly in the source file (`$id_documento = 4`). It does not read from any request input and does not call `checkAuth()` or `checkRole()`.
 
 <Warning>
-`eliminar.php` does not call `checkAuth()` or `checkRole()`. Restrict access at the server level in production. Additionally, the physical file in `uploads/` is **not** deleted — you must remove orphaned files through a separate administrative process.
+`eliminar.php` is not a callable HTTP endpoint. It is a utility script intended to be run directly on the server to delete a specific hardcoded document record. Do not expose it to end-users. Additionally, the physical file in `uploads/` is **not** removed — orphaned files must be cleaned up through a separate process. Restrict access at the web server level in all environments.
 </Warning>
 
-### Request body
+When executed, it deletes the row in `documentos` where `id_documento = 4` (hardcoded) and returns:
 
-<ParamField body="id_documento" type="integer" required>
-  The ID of the document record to delete.
-</ParamField>
-
-<CodeGroup>
-```bash cURL
-curl -X POST https://your-domain.com/backend/modules/documentos/eliminar.php \
-  -H "Content-Type: application/json" \
-  -d '{"id_documento": 9}'
-```
-
-```json Response 200
+```json
 {
   "status": 200,
   "message": "Documento eliminado correctamente"
 }
 ```
-</CodeGroup>
 
-### Error responses
-
-| HTTP | Message |
-|---|---|
-| `500` | Error al eliminar documento |
+On failure it returns HTTP 500 with `"Error al eliminar documento"`.

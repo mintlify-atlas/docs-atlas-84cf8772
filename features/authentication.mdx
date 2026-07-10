@@ -1,5 +1,5 @@
 ---
-title: "Secure Authentication in PortalHub"
+title: "PortalHub Secure Authentication and Session Management"
 sidebarTitle: "Authentication"
 description: "Learn how PortalHub handles session-based login, CSRF protection, forced password changes, and inactivity timeouts for all user roles."
 ---
@@ -31,7 +31,7 @@ The login endpoint (`modules/auth/login.php`) accepts a JSON `POST` body and fol
     - `ultima_actividad` — `time()` timestamp used for inactivity tracking
   </Step>
   <Step title="Generate CSRF Token">
-    A 64-character hex token is created and stored in `$_SESSION['csrf_token']`. The token is also returned in the response payload so the frontend can attach it to subsequent mutating requests.
+    A 64-character hex token is created via `bin2hex(random_bytes(32))` and stored in `$_SESSION['csrf_token']`. The token lives server-side in the session; frontends may retrieve it at any time via `GET modules/auth/csrf_token.php`.
   </Step>
 </Steps>
 

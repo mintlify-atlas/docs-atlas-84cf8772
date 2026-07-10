@@ -1,7 +1,7 @@
 ---
-title: "Managing Appointments in PortalHub"
+title: "Appointment Scheduling and Management in PortalHub"
 sidebarTitle: "Appointments"
-description: "Schedule, reschedule, and cancel client-advisor appointments in PortalHub with role-filtered listing and conflict detection."
+description: "Schedule, reschedule, and cancel client-advisor appointments in PortalHub with advisor conflict detection and role-based access control."
 ---
 
 The appointments module (`modules/citas/`) lets clients and advisors collaborate on scheduling sessions. Every operation is gated by `checkAuth()`, and ownership checks ensure that a client can only act on their own appointments while an advisor can only act on appointments assigned to them. Creating a new appointment also triggers an automatic in-app notification to the assigned advisor.
@@ -13,11 +13,11 @@ Each appointment (`cita`) moves through a well-defined lifecycle. The `estado` c
 | State | Meaning |
 |-------|---------|
 | `Programada` | Default state when the appointment is first created |
-| `Reprogramada` | The appointment's `fecha_hora` was changed via `modificar.php` |
+| `Reprogramada` | Reserved ENUM value for a rescheduled appointment; defined in the database schema |
 | `Cancelada` | Terminal state set by `cancelar.php`; no further edits are allowed |
 
 <Note>
-A cancelled appointment is immutable — neither `modificar.php` nor `cancelar.php` will process a request for a `cita` already in the `Cancelada` state.
+A cancelled appointment is immutable — neither `modificar.php` nor `cancelar.php` will process a request for a `cita` already in the `Cancelada` state. Note that `modificar.php` updates only the `fecha_hora` column; it does not automatically transition `estado` to `Reprogramada`.
 </Note>
 
 ## Creating an Appointment

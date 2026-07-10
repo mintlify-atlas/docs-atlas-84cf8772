@@ -1,5 +1,5 @@
 ---
-title: "PortalHub Roles, Permissions & Session Security"
+title: "PortalHub Roles, Permissions, and Session Security Guide"
 sidebarTitle: "Roles & Permissions"
 description: "Three-role RBAC model, middleware enforcement code, a full feature permissions matrix, and session-security settings for PortalHub's PHP backend."
 ---
@@ -104,11 +104,12 @@ The table below summarises which roles can access each feature area. Scoping rul
 | **Payments** (register, approve, invoice status) | ✅ | 🔒 own clients | 🔒 own |
 | **Messages** (chat & tickets) | ✅ | 🔒 own conversations | 🔒 own conversations |
 | **Notifications** (broadcast & per-user) | ✅ broadcast | 🔒 own | 🔒 own |
-| **Reports** (create, publish, archive) | ✅ | ✅ own reports | ❌ |
+| **Reports** (create) | ❌ | ✅ own reports only | ❌ |
+| **Reports** (view / list) | ✅ all | 🔒 own | 🔒 own (read-only) |
 | **Ratings** (submit 1–5 star score) | ❌ | ❌ receive only | ✅ submit |
 | **Announcements** (create / toggle active) | ✅ create | 🔒 read only | 🔒 read only |
 | **Profile** (view / edit own profile) | ✅ | ✅ | ✅ |
-| **Dashboard / Reports overview** | ✅ | ✅ | ❌ |
+| **Dashboard / Reports overview** | ✅ | ✅ | ✅ |
 
 **Legend:** ✅ Full access &nbsp;|&nbsp; 🔒 Own data only &nbsp;|&nbsp; ❌ No access
 
@@ -119,12 +120,21 @@ Security settings are applied at the PHP level in `config.php` before any sessio
 ```php
 // backend/config/config.php
 
-ini_set('session.cookie_httponly',  1);       // Blocks JS access to session cookie
-ini_set('session.use_only_cookies', 1);       // Prevents session ID in URLs
-ini_set('session.cookie_samesite',  'Lax');   // CSRF mitigation for cross-site requests
-ini_set('session.cookie_secure', $isSecure ? 1 : 0); // HTTPS-only when behind TLS
+ini_set('session.cookie_httponly', 1);
 
-// Session timeout (30 minutes of inactivity)
+//proteccion contra formularios, CSRF, request
+$isSecure = false;
+if (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') {
+    $isSecure = true;
+} elseif (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https'
+    || !empty($_SERVER['HTTP_FRONT_END_HTTPS']) && $_SERVER['HTTP_FRONT_END_HTTPS'] !== 'off') {
+    $isSecure = true;
+}
+ini_set('session.cookie_secure', $isSecure ? 1 : 0);
+ini_set('session.use_only_cookies', 1);
+ini_set('session.cookie_samesite', 'Lax');
+
+// Configuración de sesión (30 minutos de inactividad)
 define('SESSION_TIMEOUT', 1800);
 ```
 
@@ -139,15 +149,16 @@ On every successful login `session_regenerate_id(true)` is called immediately be
 ```php
 // backend/modules/auth/login.php (excerpt)
 
-// Session Fixation protection
+# Session Fixation
 session_regenerate_id(true);
 
-$_SESSION['id_usuario']              = $usuario['id_usuario'];
-$_SESSION['id_rol']                  = $usuario['id_rol'];
+# Establecer sesión
+$_SESSION['id_usuario'] = $usuario['id_usuario'];
+$_SESSION['id_rol'] = $usuario['id_rol'];
 $_SESSION['require_password_change'] = $usuario['require_password_change'];
-$_SESSION['ultima_actividad']        = time();
+$_SESSION['ultima_actividad'] = time();
 
-// Generate a fresh CSRF token for the new session
+# Generar CSRF token
 $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 ```
 

@@ -47,7 +47,7 @@ Only administrators can create user accounts. New users are created directly via
     | Field | Required | Notes |
     |-------|----------|-------|
     | `correo` | ✅ | Must be a valid, unique email address |
-    | `password` | ✅ | Minimum 8 characters (temporary) |
+    | `password` | ✅ | Temporary password; the user must change it on first login |
     | `id_rol` | ✅ | See role table below |
     | `numero_cliente` | ❌ | Optional client number, e.g. `CLI-002` |
   </Step>
@@ -95,7 +95,7 @@ A deactivated user (`estado = inactivo`) cannot log in but all their data is pre
 ### Deleting a User
 
 <Warning>
-  Deleting a user is **permanent and irreversible**. Because the database enforces `ON DELETE CASCADE` on the `usuarios` table, the delete operation also removes the user's profile record, all entries in `cliente_asesor` (active and historical), and every row in `reset_logs` linked to that account. Only proceed when you are certain the account and all associated data should be purged.
+  Deleting a user is **permanent and irreversible**. Child tables (`perfiles`, `cliente_asesor`, `reset_logs`, and others) declare `ON DELETE CASCADE` foreign keys referencing `usuarios`, so the delete operation automatically removes the user's profile record, all entries in `cliente_asesor` (active and historical), and every `reset_logs` row linked to that account. Only proceed when you are certain the account and all associated data should be purged.
 </Warning>
 
 To delete, enter the user ID into the management panel and click **ELIMINAR DEFINITIVAMENTE**. The frontend presents a confirmation dialog before dispatching:
@@ -127,7 +127,7 @@ Admins can generate a new temporary password for any user without knowing the ex
   </Step>
 </Steps>
 
-Every reset call invokes `reset_log.php` internally, which writes a row to the `reset_logs` table recording the admin's `id_usuario`, the target user's `id_usuario`, and a timestamp. Use **Control de Accesos → Ver Log de Resets** to audit all past resets.
+Every reset call invokes `reset_log.php` internally, which writes a row to the `reset_logs` table recording the `id_admin` (the acting administrator's `id_usuario`), the `id_usuario_afectado` (the target user), and a `fecha_reseteo` timestamp. Use **Control de Accesos → Ver Log de Resets** to audit all past resets.
 
 ---
 
@@ -156,10 +156,10 @@ The backend validates that `id_cliente` has role `ROL_CLIENTE (3)` and `id_aseso
 | `id_cliente` | int | FK → `usuarios.id_usuario` |
 | `id_asesor` | int | FK → `usuarios.id_usuario` |
 | `id_asignador` | int | Admin who created the record |
-| `motivo_cambio` | varchar | Reason for the assignment or change |
+| `motivo_cambio` | text | Reason for the assignment or change |
 | `estado` | enum | `activo` / `inactivo` |
-| `fecha_inicio` | datetime | Set automatically on insert |
-| `fecha_fin` | datetime | Populated when the assignment is closed |
+| `fecha_asignacion` | timestamp | Set automatically on insert |
+| `fecha_fin` | timestamp | Populated when the assignment is closed |
 
 </Accordion>
 
@@ -169,7 +169,7 @@ The backend validates that `id_cliente` has role `ROL_CLIENTE (3)` and `id_aseso
 GET /backend/modules/asignaciones/historial.php?id_cliente=15
 ```
 
-Returns every assignment record — past and present — for the specified client, ordered by `fecha_inicio` descending. Use this to audit advisor changes and verify continuity of service.
+Returns every assignment record — past and present — for the specified client, ordered by `fecha_asignacion` descending. Use this to audit advisor changes and verify continuity of service.
 
 ### Listing All Current Assignments
 
@@ -211,7 +211,7 @@ The donut chart in the bottom-left card visualises the ratio of active to inacti
 Navigate to **Panel Administrativo → Ver Reportes** (`/admin/reportes.html`). The page loads all advisor-authored reports from `GET /backend/modules/reportes/listar.php` and supports filtering by:
 
 - **Tipo**: Mensual · Trimestral · Anual · Especial
-- **Estado**: Publicado · Borrador
+- **Estado**: Borrador · Publicado · Archivado
 - **Search**: matches report title or advisor name
 
 Click **Ver** on any row to open a detail modal that displays the full `contenido`, `descripcion`, advisor name, and creation date. The top strip also shows aggregate stats: total reports, published count, and number of active advisors who have filed at least one report.
