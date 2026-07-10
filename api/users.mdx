@@ -1,0 +1,596 @@
+---
+title: "Users and Profiles API Reference"
+sidebarTitle: "Users"
+description: "Manage user accounts, roles, and profile data in PortalHub. Admin-only user CRUD, status control, password reset with audit logging, and self-service profile endpoints."
+---
+
+The Users API covers two closely related modules: **usuarios** (account management) and **perfil** (profile data). Account operations—creating, updating, disabling, and deleting users—are restricted to Administrators (role `1`). Profile reads and updates are available to any authenticated user acting on their own record.
+
+All endpoints communicate via JSON unless otherwise noted. The server uses PHP sessions for authentication; your client must send a valid session cookie on every request.
+
+---
+
+## Role constants
+
+| Constant | `id_rol` | Description |
+|---|---|---|
+| `ROL_ADMIN` | `1` | Full administrative access |
+| `ROL_ASESOR` | `2` | Advisor — manages assigned clients |
+| `ROL_CLIENTE` | `3` | End-client — limited to own data |
+
+---
+
+## GET /backend/modules/usuarios/listar.php
+
+List all users registered in the system, including their role name and account status.
+
+**Required role:** Admin (`1`) or Asesor (`2`)
+
+<Note>
+Advisors can call this endpoint to look up client `id_usuario` values, but they have no write permissions over user records.
+</Note>
+
+### Request
+
+No request body. No query parameters required.
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/usuarios/listar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+</CodeGroup>
+
+### Response
+
+```json
+{
+  "status": 200,
+  "message": "Usuarios obtenidos",
+  "data": [
+    {
+      "id_usuario": 3,
+      "correo": "cliente@empresa.com",
+      "numero_cliente": "CLI-001",
+      "estado": "activo",
+      "fecha_registro": "2024-01-15 10:30:00",
+      "nombre_rol": "Cliente"
+    }
+  ]
+}
+```
+
+<ResponseField name="id_usuario" type="integer">
+  Auto-incremented primary key for the user record.
+</ResponseField>
+<ResponseField name="correo" type="string">
+  The user's unique email address used for login.
+</ResponseField>
+<ResponseField name="numero_cliente" type="string | null">
+  Optional client reference number. Unique across all users.
+</ResponseField>
+<ResponseField name="estado" type="enum">
+  Account status: `activo` or `inactivo`.
+</ResponseField>
+<ResponseField name="fecha_registro" type="timestamp">
+  UTC timestamp of when the account was created.
+</ResponseField>
+<ResponseField name="nombre_rol" type="string">
+  Human-readable role name from `cat_roles` (e.g., `"Admin"`, `"Asesor"`, `"Cliente"`).
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Acceso denegado. Permisos insuficientes. |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## POST /backend/modules/usuarios/crear.php
+
+Create a new user account. The new account is created with `require_password_change = 1`, forcing the user to set their own password on first login.
+
+**Required role:** Admin (`1`) only
+
+### Request body
+
+<ParamField body="correo" type="string" required>
+  A unique, valid email address for the new user. Duplicate emails are rejected with HTTP 400.
+</ParamField>
+<ParamField body="password" type="string" required>
+  The initial password. Stored as a bcrypt hash. The user will be prompted to change this on first login.
+</ParamField>
+<ParamField body="id_rol" type="integer" required>
+  Role assignment: `1` = Admin, `2` = Asesor, `3` = Cliente.
+</ParamField>
+<ParamField body="numero_cliente" type="string">
+  Optional client reference number. Must be unique system-wide if provided.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/usuarios/crear.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "correo": "nuevo@empresa.com",
+    "password": "TempPass#2024",
+    "id_rol": 3,
+    "numero_cliente": "CLI-042"
+  }'
+```
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Usuario creado exitosamente"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | Formato de correo inválido |
+| `400` | El correo ya está registrado |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Acceso denegado. Permisos insuficientes. |
+| `405` | Método no permitido |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## PUT /backend/modules/usuarios/actualizar.php
+
+Update an existing user's email, role, status, and optional client number. Optionally set a new temporary password (which also sets `require_password_change = 1`).
+
+**Required role:** Admin (`1`) only
+
+<Warning>
+This endpoint expects an HTTP `PUT` request, not `POST`. Sending `POST` will return HTTP 405.
+</Warning>
+
+### Request body
+
+<ParamField body="id_usuario" type="integer" required>
+  The ID of the user to update.
+</ParamField>
+<ParamField body="correo" type="string" required>
+  New or existing email address. Must be unique across all users except the target record.
+</ParamField>
+<ParamField body="id_rol" type="integer" required>
+  Updated role: `1` = Admin, `2` = Asesor, `3` = Cliente.
+</ParamField>
+<ParamField body="estado" type="string" required>
+  Must be one of `"activo"` or `"inactivo"`. Any other value returns HTTP 400.
+</ParamField>
+<ParamField body="numero_cliente" type="string">
+  Optional client reference number. Must be unique if provided.
+</ParamField>
+<ParamField body="temp_password" type="string">
+  Optional. When provided, the password is hashed and stored, and `require_password_change` is set to `1`.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X PUT https://your-domain.com/backend/modules/usuarios/actualizar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_usuario": 7,
+    "correo": "actualizado@empresa.com",
+    "id_rol": 3,
+    "estado": "activo",
+    "numero_cliente": "CLI-042",
+    "temp_password": "NuevoTemp#99"
+  }'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Usuario actualizado exitosamente"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | Formato de correo inválido |
+| `400` | Estado no válido |
+| `400` | El correo ya está registrado por otro usuario |
+| `400` | El número de cliente ya está registrado por otro usuario |
+| `404` | Usuario no encontrado o sin cambios |
+| `405` | Método no permitido |
+| `500` | Ocurrió un error interno al actualizar el usuario |
+
+---
+
+## DELETE /backend/modules/usuarios/eliminar.php
+
+Permanently delete a user record. This action is irreversible.
+
+**Required role:** Admin (`1`) only
+
+### Query parameters
+
+<ParamField query="id" type="integer" required>
+  The `id_usuario` of the user to delete.
+</ParamField>
+
+<Warning>
+Deletion cascades to associated `reset_logs` and `cliente_asesor` records via `ON DELETE CASCADE` foreign keys. Ensure the user has no active services or pending payments before deleting.
+</Warning>
+
+<CodeGroup>
+```bash cURL
+curl -X DELETE "https://your-domain.com/backend/modules/usuarios/eliminar.php?id=7" \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Usuario eliminado exitosamente"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | ID de usuario no proporcionado |
+| `404` | Usuario no encontrado |
+| `405` | Método no permitido |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## POST /backend/modules/usuarios/gestionar_estado.php
+
+Activate or deactivate a user account without deleting the record. Deactivated users (`inactivo`) cannot log in.
+
+**Required role:** Admin (`1`) only
+
+### Request body
+
+<ParamField body="id_usuario" type="integer" required>
+  The ID of the user whose status will change.
+</ParamField>
+<ParamField body="accion" type="string">
+  Action to perform. Use `"activar"` to enable the account or `"desactivar"` to disable it. Defaults to `"desactivar"` if omitted.
+</ParamField>
+
+<CodeGroup>
+```bash Activate user
+curl -X POST https://your-domain.com/backend/modules/usuarios/gestionar_estado.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{"id_usuario": 7, "accion": "activar"}'
+```
+
+```bash Deactivate user
+curl -X POST https://your-domain.com/backend/modules/usuarios/gestionar_estado.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{"id_usuario": 7, "accion": "desactivar"}'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Estado del usuario actualizado a: inactivo"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | ID de usuario no proporcionado |
+| `404` | Usuario no encontrado o ya se encontraba en ese estado |
+| `405` | Método no permitido |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## POST /backend/modules/usuarios/reset_password_admin.php
+
+Generate a random 10-character temporary password for a user and set `require_password_change = 1`. The temporary password is returned in plaintext in the response **once** — it is never stored in plaintext. An audit entry is inserted into `reset_logs`.
+
+**Required role:** Admin (`1`) only
+
+<Warning>
+The `temporary_password` value in the response is the only time this credential appears in plaintext. Deliver it to the user via a secure channel immediately — it cannot be retrieved again.
+</Warning>
+
+### Request body
+
+<ParamField body="id_usuario" type="integer" required>
+  The ID of the user whose password will be reset.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/usuarios/reset_password_admin.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{"id_usuario": 7}'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Contraseña restablecida correctamente",
+  "data": {
+    "temporary_password": "aB3$kP9!mZ"
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="temporary_password" type="string">
+  A cryptographically random 10-character string drawn from alphanumeric and special characters (`0-9`, `a-z`, `A-Z`, `!@#$%^&*`). Only ever returned once.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `404` | Usuario no encontrado |
+| `405` | Método no permitido |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## GET /backend/modules/usuarios/listar_reset_logs.php
+
+Return the 50 most recent password reset events, ordered by most recent first. Each log entry identifies both the administrator who performed the reset and the user whose password was changed.
+
+**Required role:** Admin (`1`) only
+
+### Request
+
+No parameters required.
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/usuarios/listar_reset_logs.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "OK",
+  "data": [
+    {
+      "id_log": 14,
+      "fecha_reseteo": "2024-06-01 09:15:22",
+      "correo_admin": "admin@portalhub.com",
+      "correo_afectado": "cliente@empresa.com",
+      "id_afectado": 7,
+      "numero_cliente_afectado": "CLI-042",
+      "rol_afectado": "Cliente"
+    }
+  ]
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_log" type="integer">
+  Auto-incremented log entry identifier.
+</ResponseField>
+<ResponseField name="fecha_reseteo" type="timestamp">
+  Timestamp when the reset was performed (Mexico City timezone).
+</ResponseField>
+<ResponseField name="correo_admin" type="string">
+  Email of the administrator who triggered the reset.
+</ResponseField>
+<ResponseField name="correo_afectado" type="string">
+  Email of the user whose password was reset.
+</ResponseField>
+<ResponseField name="id_afectado" type="integer">
+  `id_usuario` of the affected user.
+</ResponseField>
+<ResponseField name="numero_cliente_afectado" type="string | null">
+  Client reference number of the affected user, if assigned.
+</ResponseField>
+<ResponseField name="rol_afectado" type="string">
+  Role name of the affected user.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Acceso denegado. Permisos insuficientes. |
+| `405` | Método no permitido |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## GET /backend/modules/perfil/obtener.php
+
+Retrieve the authenticated user's own profile, including account details joined from `usuarios` and extended profile data from `perfiles`.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Note>
+Profile data is stored in a separate `perfiles` table linked by `id_usuario`. If the user has never saved a profile, the `perfiles` fields will be `null` in the response.
+</Note>
+
+### Request
+
+No parameters. The user ID is derived from the active session (`$_SESSION['id_usuario']`).
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/perfil/obtener.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Perfil obtenido",
+  "data": {
+    "correo": "cliente@empresa.com",
+    "id_rol": 3,
+    "nombre_rol": "Cliente",
+    "id_perfil": 5,
+    "id_usuario": 7,
+    "nombre_completo": "María García López",
+    "telefono": "5512345678",
+    "foto_perfil": null,
+    "especialidad": null,
+    "biografia": null,
+    "rfc": "GALM820315AB2",
+    "razon_social": "Comercializadora García SA de CV",
+    "direccion_fiscal": "Av. Insurgentes Sur 1234, CDMX",
+    "fecha_actualizacion": "2024-05-20 14:22:00"
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="correo" type="string">
+  Login email from `usuarios`.
+</ResponseField>
+<ResponseField name="id_rol" type="integer">
+  Numeric role ID.
+</ResponseField>
+<ResponseField name="nombre_rol" type="string">
+  Human-readable role name.
+</ResponseField>
+<ResponseField name="nombre_completo" type="string | null">
+  Full name of the user.
+</ResponseField>
+<ResponseField name="telefono" type="string | null">
+  Contact phone number.
+</ResponseField>
+<ResponseField name="foto_perfil" type="string | null">
+  Path to the profile photo file, if uploaded.
+</ResponseField>
+<ResponseField name="especialidad" type="string | null">
+  Asesor-only field: area of specialization.
+</ResponseField>
+<ResponseField name="biografia" type="string | null">
+  Asesor-only field: professional biography.
+</ResponseField>
+<ResponseField name="rfc" type="string | null">
+  Cliente-only field: Mexican tax ID (RFC), up to 13 characters.
+</ResponseField>
+<ResponseField name="razon_social" type="string | null">
+  Cliente-only field: registered business name.
+</ResponseField>
+<ResponseField name="direccion_fiscal" type="string | null">
+  Cliente-only field: fiscal address.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Cambio de contraseña obligatorio |
+| `404` | Perfil no encontrado |
+| `500` | Error en el servidor: `<detail>` |
+
+---
+
+## POST /backend/modules/perfil/actualizar.php
+
+Create or update the authenticated user's profile using an `INSERT ... ON DUPLICATE KEY UPDATE` pattern. Role-specific fields are automatically included or excluded based on the session role.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Tip>
+You can call this endpoint even if no profile row exists yet — it will be created automatically. Subsequent calls update the existing row.
+</Tip>
+
+### Request body
+
+<ParamField body="nombre_completo" type="string" required>
+  Full name of the user. Maximum 255 characters.
+</ParamField>
+<ParamField body="telefono" type="string">
+  Contact phone number. Maximum 20 characters.
+</ParamField>
+
+<Expandable title="Asesor-only fields (id_rol = 2)">
+  <ParamField body="especialidad" type="string">
+    Area of tax or accounting specialization. Maximum 100 characters.
+  </ParamField>
+  <ParamField body="biografia" type="string">
+    Professional biography text.
+  </ParamField>
+</Expandable>
+
+<Expandable title="Cliente-only fields (id_rol = 3)">
+  <ParamField body="rfc" type="string">
+    Mexican tax identifier (RFC). Maximum 13 characters.
+  </ParamField>
+  <ParamField body="razon_social" type="string">
+    Legal business or entity name. Maximum 255 characters.
+  </ParamField>
+  <ParamField body="direccion_fiscal" type="string">
+    Registered fiscal address.
+  </ParamField>
+</Expandable>
+
+<CodeGroup>
+```bash Cliente profile update
+curl -X POST https://your-domain.com/backend/modules/perfil/actualizar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre_completo": "María García López",
+    "telefono": "5512345678",
+    "rfc": "GALM820315AB2",
+    "razon_social": "Comercializadora García SA de CV",
+    "direccion_fiscal": "Av. Insurgentes Sur 1234, CDMX"
+  }'
+```
+
+```bash Asesor profile update
+curl -X POST https://your-domain.com/backend/modules/perfil/actualizar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre_completo": "Lic. Carlos Mendoza",
+    "telefono": "5598765432",
+    "especialidad": "Declaraciones Anuales ISR",
+    "biografia": "Contador Público con 10 años de experiencia en fiscalidad corporativa."
+  }'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Perfil actualizado exitosamente"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | El nombre completo es obligatorio |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Cambio de contraseña obligatorio |
+| `405` | Método no permitido |
+| `500` | Error al guardar el perfil: `<detail>` |

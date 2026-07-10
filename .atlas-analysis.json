@@ -1,0 +1,146 @@
+{
+  "projectType": "saas",
+  "projectName": "PortalHub — Consultoría Contable",
+  "projectDescription": "A full-stack web platform that connects accounting advisors (asesores) with individual and business clients (personas físicas y morales), providing role-based dashboards for appointments, document management, payments, messaging, and reporting.",
+  "theme": "almond",
+  "primaryColor": "#6366f1",
+  "lightColor": "#eef2ff",
+  "darkColor": "#4f46e5",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "deployment"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/database-schema",
+              "architecture/roles-permissions"
+            ]
+          },
+          {
+            "group": "User Guides",
+            "pages": [
+              "guides/admin",
+              "guides/asesor",
+              "guides/cliente"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/authentication",
+              "features/appointments",
+              "features/documents",
+              "features/payments",
+              "features/messaging",
+              "features/notifications",
+              "features/reports"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/users",
+              "api/appointments",
+              "api/documents",
+              "api/payments",
+              "api/messages",
+              "api/notifications",
+              "api/reports",
+              "api/assignments"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Role-based access control (Admin, Asesor, Cliente) with session management and CSRF protection",
+    "Appointment scheduling: create, modify, reschedule, and cancel advisory sessions",
+    "Document repository: upload, version, validate (CFDI), download, and delete fiscal/accounting files",
+    "Payment & invoicing tracking: register payments, update statuses (Pendiente/Registrado/Aprobado), invoice state",
+    "Internal messaging system: direct chat, bulk messaging, read receipts, and conversation history",
+    "Push-style notifications with bulk broadcast and mark-as-read support",
+    "Accounting reports: monthly/quarterly/annual/special reports with draft → published → archived workflow",
+    "Client–Advisor assignment management with history and reassignment logs",
+    "Admin dashboard with executive KPIs, user management, and password reset audit logs",
+    "Docker-based deployment with Nginx, PHP-FPM 8.3, and MySQL 8.4"
+  ],
+  "publicApiSurface": [
+    "POST /backend/modules/auth/login.php",
+    "POST /backend/modules/auth/logout.php",
+    "GET  /backend/modules/auth/check_session.php",
+    "GET  /backend/modules/auth/csrf_token.php",
+    "POST /backend/modules/auth/update_password.php",
+    "POST /backend/modules/auth/register.php",
+    "GET  /backend/modules/citas/listar.php",
+    "POST /backend/modules/citas/crear.php",
+    "POST /backend/modules/citas/modificar.php",
+    "POST /backend/modules/citas/cancelar.php",
+    "GET  /backend/modules/documentos/listar.php",
+    "POST /backend/modules/documentos/subir.php",
+    "POST /backend/modules/documentos/registrar.php",
+    "GET  /backend/modules/documentos/descargar.php",
+    "POST /backend/modules/documentos/eliminar.php",
+    "GET  /backend/modules/pagos/listar.php",
+    "POST /backend/modules/pagos/registrar.php",
+    "GET  /backend/modules/pagos/detalle.php",
+    "POST /backend/modules/pagos/actualizar_estado.php",
+    "GET  /backend/modules/mensajes/listar.php",
+    "GET  /backend/modules/mensajes/conversacion.php",
+    "POST /backend/modules/mensajes/enviar.php",
+    "POST /backend/modules/mensajes/enviar_masivo.php",
+    "POST /backend/modules/mensajes/marcar_leido.php",
+    "GET  /backend/modules/mensajes/no_leidos.php",
+    "GET  /backend/modules/mensajes/contactos.php",
+    "GET  /backend/modules/notificaciones/listar.php",
+    "POST /backend/modules/notificaciones/crear.php",
+    "POST /backend/modules/notificaciones/crear_masivo.php",
+    "POST /backend/modules/notificaciones/marcar_leido.php",
+    "GET  /backend/modules/reportes/listar.php",
+    "GET  /backend/modules/reportes/detalle.php",
+    "POST /backend/modules/reportes/crear.php",
+    "GET  /backend/modules/reportes/dashboard.php",
+    "GET  /backend/modules/servicios/listar.php",
+    "POST /backend/modules/servicios/crear.php",
+    "POST /backend/modules/servicios/actualizar_estado.php",
+    "GET  /backend/modules/usuarios/listar.php",
+    "POST /backend/modules/usuarios/crear.php",
+    "POST /backend/modules/usuarios/actualizar.php",
+    "POST /backend/modules/usuarios/eliminar.php",
+    "POST /backend/modules/usuarios/gestionar_estado.php",
+    "POST /backend/modules/usuarios/reset_password_admin.php",
+    "GET  /backend/modules/usuarios/listar_reset_logs.php",
+    "GET  /backend/modules/perfil/obtener.php",
+    "POST /backend/modules/perfil/actualizar.php",
+    "GET  /backend/modules/asignaciones/listar.php",
+    "POST /backend/modules/asignaciones/asignar.php",
+    "GET  /backend/modules/asignaciones/historial.php",
+    "GET  /backend/modules/anuncios/listar.php",
+    "POST /backend/modules/anuncios/crear.php",
+    "POST /backend/modules/calificaciones/crear.php",
+    "GET  /backend/modules/calificaciones/estadisticas.php"
+  ]
+}

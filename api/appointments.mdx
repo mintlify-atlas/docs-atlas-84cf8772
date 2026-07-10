@@ -1,0 +1,273 @@
+---
+title: "Appointments API — Schedule and Manage Citas"
+sidebarTitle: "Appointments"
+description: "Schedule, reschedule, and cancel consulting appointments in PortalHub. Role-filtered listing, advisor conflict detection, and mandatory cancellation reasons."
+---
+
+The Appointments API manages `citas` — scheduled consulting sessions between clients and advisors. All endpoints require an active session. The data returned by `listar.php` is automatically scoped to the caller's role: clients see only their own appointments, advisors see only appointments assigned to them, and administrators see every record.
+
+Appointment times are stored and expected as MySQL `DATETIME` strings (`YYYY-MM-DD HH:MM:SS`). The server enforces advisor availability at the exact `fecha_hora` value — two appointments for the same advisor at the same timestamp will be rejected with HTTP 409.
+
+---
+
+## Appointment states
+
+| `estado` | Description |
+|---|---|
+| `Programada` | Initial state; the appointment is confirmed and upcoming. Set automatically on creation. |
+| `Reprogramada` | The appointment's `fecha_hora` has been changed via `modificar.php`. |
+| `Cancelada` | The appointment was cancelled via `cancelar.php`. Cancelled appointments cannot be modified or re-cancelled. |
+
+<Note>
+The `estado` column is an `ENUM` defined in the `citas` table. The only valid values are the three listed above. The `modificar.php` endpoint does not currently update `estado` to `Reprogramada` automatically — that column is set to `Reprogramada` only if explicitly passed; reschedule logic sets the new `fecha_hora`.
+</Note>
+
+---
+
+## GET /backend/modules/citas/listar.php
+
+Return appointments ordered by `fecha_hora DESC`. Results are scoped by the caller's role automatically — no filter parameters are required or accepted.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+| Caller role | Records returned |
+|---|---|
+| `ROL_ADMIN` (`1`) | All appointments in the system |
+| `ROL_ASESOR` (`2`) | Only appointments where `id_asesor = session user` |
+| `ROL_CLIENTE` (`3`) | Only appointments where `id_cliente = session user` |
+
+### Request
+
+No request body or query parameters.
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/citas/listar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Citas obtenidas correctamente",
+  "data": [
+    {
+      "id_cita": 12,
+      "id_cliente": 7,
+      "id_asesor": 4,
+      "fecha_hora": "2024-07-15 10:00:00",
+      "estado": "Programada",
+      "motivo_cancelacion": null
+    }
+  ]
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_cita" type="integer">
+  Auto-incremented primary key for the appointment.
+</ResponseField>
+<ResponseField name="id_cliente" type="integer">
+  `id_usuario` of the client for this appointment.
+</ResponseField>
+<ResponseField name="id_asesor" type="integer">
+  `id_usuario` of the assigned advisor.
+</ResponseField>
+<ResponseField name="fecha_hora" type="datetime">
+  Scheduled date and time in `YYYY-MM-DD HH:MM:SS` format.
+</ResponseField>
+<ResponseField name="estado" type="enum">
+  Current state: `Programada`, `Reprogramada`, or `Cancelada`.
+</ResponseField>
+<ResponseField name="motivo_cancelacion" type="string | null">
+  Free-text cancellation reason. Only populated when `estado = Cancelada`.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `500` | Error en la consulta |
+
+---
+
+## POST /backend/modules/citas/crear.php
+
+Schedule a new appointment between a client and an advisor. The `estado` is set to `"Programada"` automatically. The server validates that the advisor has no other active appointment at the requested `fecha_hora` before inserting. On success, a notification is sent to the advisor via `NotificationService`.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Warning>
+Advisor availability is checked at an exact datetime match. If you need to prevent scheduling conflicts within a time window, implement that logic on the client side before calling this endpoint.
+</Warning>
+
+### Request body
+
+<ParamField body="id_cliente" type="integer" required>
+  The `id_usuario` of the client for this appointment.
+</ParamField>
+<ParamField body="id_asesor" type="integer" required>
+  The `id_usuario` of the advisor who will attend the appointment.
+</ParamField>
+<ParamField body="fecha_hora" type="string" required>
+  Desired appointment time as a MySQL DATETIME string: `"YYYY-MM-DD HH:MM:SS"`. The advisor must have no other non-cancelled appointment at this exact timestamp.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/citas/crear.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cliente": 7,
+    "id_asesor": 4,
+    "fecha_hora": "2024-07-15 10:00:00"
+  }'
+```
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Cita creada correctamente",
+  "data": {
+    "id_cita": 12
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_cita" type="integer">
+  The auto-incremented ID of the newly created appointment.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `405` | Método no permitido |
+| `409` | El asesor ya tiene una cita en ese horario |
+| `500` | Error al crear cita |
+
+---
+
+## POST /backend/modules/citas/modificar.php
+
+Reschedule an existing appointment by updating its `fecha_hora`. The endpoint enforces ownership: a client may only modify their own appointments, and an advisor may only modify appointments assigned to them. Cancelled appointments cannot be rescheduled.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Tip>
+Admins (role `1`) bypass the ownership check and can reschedule any appointment.
+</Tip>
+
+### Request body
+
+<ParamField body="id_cita" type="integer" required>
+  The ID of the appointment to reschedule.
+</ParamField>
+<ParamField body="fecha_hora" type="string" required>
+  The new appointment datetime as `"YYYY-MM-DD HH:MM:SS"`. The advisor's schedule is checked for conflicts, excluding the appointment being modified.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/citas/modificar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cita": 12,
+    "fecha_hora": "2024-07-16 11:00:00"
+  }'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Cita modificada correctamente"
+}
+```
+</CodeGroup>
+
+### Ownership rules
+
+| Session role | Can modify |
+|---|---|
+| `ROL_ADMIN` (`1`) | Any appointment |
+| `ROL_ASESOR` (`2`) | Only appointments where `id_asesor` matches the session user |
+| `ROL_CLIENTE` (`3`) | Only appointments where `id_cliente` matches the session user |
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | No se puede modificar una cita cancelada |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | No tiene permisos para modificar esta cita |
+| `404` | Cita no encontrada |
+| `405` | Método no permitido |
+| `409` | El asesor ya tiene una cita en ese horario |
+| `500` | Error al modificar cita |
+
+---
+
+## POST /backend/modules/citas/cancelar.php
+
+Cancel an appointment by setting its `estado` to `"Cancelada"` and recording a mandatory cancellation reason in `motivo_cancelacion`. A cancelled appointment cannot be cancelled again or rescheduled.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Note>
+Both `id_cita` and `motivo_cancelacion` are required. The cancellation reason is stored as free text in the `citas` table and is visible to all parties who can read the appointment.
+</Note>
+
+### Request body
+
+<ParamField body="id_cita" type="integer" required>
+  The ID of the appointment to cancel.
+</ParamField>
+<ParamField body="motivo_cancelacion" type="string" required>
+  Free-text explanation for the cancellation. Stored verbatim in the `motivo_cancelacion` column.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/citas/cancelar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cita": 12,
+    "motivo_cancelacion": "El cliente solicitó reprogramar para la próxima semana."
+  }'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Cita cancelada correctamente"
+}
+```
+</CodeGroup>
+
+### Ownership rules
+
+| Session role | Can cancel |
+|---|---|
+| `ROL_ADMIN` (`1`) | Any appointment |
+| `ROL_ASESOR` (`2`) | Only appointments where `id_asesor` matches the session user |
+| `ROL_CLIENTE` (`3`) | Only appointments where `id_cliente` matches the session user |
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | La cita ya se encuentra cancelada |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | No tiene permisos para cancelar esta cita |
+| `404` | Cita no encontrada |
+| `405` | Método no permitido |
+| `500` | Error al cancelar cita |

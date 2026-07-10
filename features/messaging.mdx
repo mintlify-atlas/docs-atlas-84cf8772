@@ -1,0 +1,226 @@
+---
+title: "Internal Messaging and Direct Chat"
+sidebarTitle: "Messaging"
+description: "Send direct messages, open support tickets, and broadcast announcements to all platform users using PortalHub's internal messaging system."
+---
+
+The messaging module (`modules/mensajes/`) provides a fully internal, database-backed communication layer. There is no email integration — all messages live in the `mensajes` table and are consumed through the portal's own inbox and conversation views. Role-based rules govern who can talk to whom, preventing unsolicited contact between unrelated clients and advisors.
+
+## Message Types
+
+Each message in the `mensajes` table carries a `tipo` enum:
+
+| Type | Description |
+|------|-------------|
+| `Chat interno` | Standard real-time-style direct message between two users |
+| `Ticket` | A support or query thread, typically opened by a client |
+
+The default type when none is specified is `'Chat interno'`.
+
+## Sending a Direct Message
+
+**Endpoint:** `POST modules/mensajes/enviar.php`
+
+`enviar.php` validates the recipient exists, enforces messaging-permission rules by role, and inserts the message row.
+
+**Required fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id_destinatario` | int | User ID of the recipient |
+| `contenido_texto` | string | Message body (cannot be blank after trim) |
+
+**Optional fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `tipo` | string | `'Chat interno'` (default) or `'Ticket'` |
+| `ruta_archivo_adjunto` | string | Relative path to an already-uploaded attachment |
+
+<Tabs>
+  <Tab title="Request">
+    ```json
+    {
+      "id_destinatario": 5,
+      "contenido_texto": "Buenos días, necesito revisar mi declaración trimestral.",
+      "tipo": "Chat interno"
+    }
+    ```
+  </Tab>
+  <Tab title="Success Response (201)">
+    ```json
+    {
+      "status": 201,
+      "message": "Mensaje enviado exitosamente",
+      "data": {
+        "id_mensaje": 317
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Recipient Not Found (404)">
+    ```json
+    {
+      "status": 404,
+      "message": "Destinatario no encontrado"
+    }
+    ```
+  </Tab>
+  <Tab title="Permission Denied (403)">
+    ```json
+    {
+      "status": 403,
+      "message": "Solo puedes enviar mensajes a tu asesor asignado"
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Messaging Permission Rules
+
+The system enforces role-based restrictions on who each user type may contact:
+
+<CardGroup cols={3}>
+  <Card title="Admin (ROL_ADMIN)" icon="shield-check">
+    Unrestricted. May message any user on the platform.
+  </Card>
+  <Card title="Asesor (ROL_ASESOR)" icon="user-tie">
+    May message admins, other asesores, or clients actively assigned to them in `cliente_asesor`.
+  </Card>
+  <Card title="Cliente (ROL_CLIENTE)" icon="user">
+    May only message their own assigned asesor. The assignment must be in `estado = 'activo'`.
+  </Card>
+</CardGroup>
+
+```php
+if ($id_rol_remitente == ROL_CLIENTE) {
+    if ($id_rol_destino != ROL_ASESOR) {
+        sendResponse(403, "Solo puedes enviar mensajes a tu asesor asignado");
+    }
+    $checkAsign = $conexion->prepare("
+        SELECT id_asignacion FROM cliente_asesor
+        WHERE id_cliente = ? AND id_asesor = ? AND estado = 'activo'
+    ");
+    $checkAsign->execute([$id_remitente, $id_destinatario]);
+    if (!$checkAsign->fetch()) {
+        sendResponse(403, "No tienes un asesor asignado activo");
+    }
+}
+```
+
+## Inbox (All Messages)
+
+**Endpoint:** `GET modules/mensajes/listar.php`
+
+Returns all messages where the logged-in user is either the sender or the recipient, ordered by `fecha_envio DESC`. Each row includes a computed `otro_usuario_correo` field that resolves to the email of the other party in the conversation:
+
+```json
+[
+  {
+    "id_mensaje": 317,
+    "id_remitente": 42,
+    "id_destinatario": 5,
+    "tipo": "Chat interno",
+    "contenido_texto": "Buenos días, necesito revisar mi declaración trimestral.",
+    "ruta_archivo_adjunto": null,
+    "fecha_envio": "2025-07-20 11:05:33",
+    "otro_usuario_correo": "asesor@consultoria.mx"
+  }
+]
+```
+
+## Conversation View
+
+**Endpoint:** `GET modules/mensajes/conversacion.php`
+
+Retrieves the chronological message thread between the logged-in user and a specified second user. Use this endpoint to render a chat-style view:
+
+```bash
+GET /modules/mensajes/conversacion.php?id_otro=5
+```
+
+## Contacts List
+
+**Endpoint:** `GET modules/mensajes/contactos.php`
+
+Returns the list of users the logged-in user is allowed to contact, respecting the role permission rules described above.
+
+## Read Receipts
+
+The `mensajes` table includes a `leida` boolean column (default `false`). Two endpoints manage this state:
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `marcar_leido.php` | POST | Marks a specific message as read |
+| `no_leidos.php` | GET | Returns the count of unread messages for the current user |
+
+**Mark read request:**
+
+```json
+{
+  "id_mensaje": 317
+}
+```
+
+**Unread count response:**
+
+```json
+{
+  "status": 200,
+  "message": "OK",
+  "data": {
+    "no_leidos": 4
+  }
+}
+```
+
+## Bulk Broadcast (Admin Only)
+
+**Endpoint:** `POST modules/mensajes/enviar_masivo.php`
+
+Only `ROL_ADMIN` may call this endpoint. It inserts an identical `'Chat interno'` message from the admin to every user matching the target role list in a single database transaction. The sending admin is excluded from the recipient list.
+
+**Required fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `titulo` | string | Subject / title prepended to the message |
+| `contenido` | string | Body text of the broadcast |
+
+**Optional fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `roles` | int[] | Array of role IDs to target (default: `[1, 2, 3]` — all roles) |
+
+<Tabs>
+  <Tab title="Request">
+    ```json
+    {
+      "titulo": "Mantenimiento programado",
+      "contenido": "El sistema estará en mantenimiento el sábado de 02:00 a 06:00 hrs.",
+      "roles": [2, 3]
+    }
+    ```
+  </Tab>
+  <Tab title="Success Response (200)">
+    ```json
+    {
+      "status": 200,
+      "message": "Mensaje enviado a 18 usuarios"
+    }
+    ```
+  </Tab>
+</Tabs>
+
+The stored message body is formatted as:
+
+```
+📢 {titulo}
+
+{contenido}
+```
+
+<Note>
+`enviar_masivo.php` wraps all inserts in a database transaction (`beginTransaction` / `commit`). If any insert fails, a `rollBack()` is performed and no partial messages are saved.
+</Note>

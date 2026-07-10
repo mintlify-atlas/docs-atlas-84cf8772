@@ -1,0 +1,487 @@
+---
+title: "Messages API — Direct and Bulk Messaging"
+sidebarTitle: "Messages"
+description: "Send, receive, and manage direct and bulk messages between admins, advisors, and clients within the PortalHub platform."
+---
+
+The Messages API powers all in-platform communication between users. Every message is stored in the `mensajes` table and is scoped by role-based access rules: a **Cliente** can only message their currently assigned **Asesor**; an **Asesor** can message the admin, other asesores, and only their actively assigned clients; an **Admin** can communicate with anyone.
+
+All endpoints require an active session cookie. Responses follow the envelope format `{ status, message, data }`.
+
+<Note>
+  Role IDs used throughout this API: **Admin = 1**, **Asesor = 2**, **Cliente = 3**.
+</Note>
+
+---
+
+## GET /backend/modules/mensajes/listar.php
+
+Returns the full inbox for the authenticated user — every message where the session user is either sender (`id_remitente`) or recipient (`id_destinatario`), ordered newest first.
+
+**Required role:** Any authenticated user
+
+**Query parameters:** None
+
+<ResponseField name="id_mensaje" type="integer">
+  Unique message identifier.
+</ResponseField>
+
+<ResponseField name="id_remitente" type="integer">
+  User ID of the sender.
+</ResponseField>
+
+<ResponseField name="id_destinatario" type="integer">
+  User ID of the recipient.
+</ResponseField>
+
+<ResponseField name="tipo" type="string">
+  Message type. One of `Chat interno` or `Ticket`.
+</ResponseField>
+
+<ResponseField name="contenido_texto" type="string">
+  Full text body of the message.
+</ResponseField>
+
+<ResponseField name="ruta_archivo_adjunto" type="string | null">
+  Server path to the attached file, if any.
+</ResponseField>
+
+<ResponseField name="fecha_envio" type="timestamp">
+  UTC timestamp of when the message was sent.
+</ResponseField>
+
+<ResponseField name="otro_usuario_correo" type="string">
+  Email of the other party in the message thread. When the session user is the sender this is the recipient's email; when they are the recipient it is the sender's email.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL
+curl -s \
+  --cookie "PHPSESSID=<your_session_id>" \
+  "https://your-domain.com/backend/modules/mensajes/listar.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Mensajes obtenidos correctamente",
+  "data": [
+    {
+      "id_mensaje": 42,
+      "id_remitente": 7,
+      "id_destinatario": 3,
+      "tipo": "Chat interno",
+      "contenido_texto": "Hola, ¿cuándo revisamos la declaración?",
+      "ruta_archivo_adjunto": null,
+      "fecha_envio": "2024-08-15 14:23:00",
+      "otro_usuario_correo": "cliente@example.com"
+    }
+  ]
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `401` | No autenticado |
+| `500` | Error en el servidor |
+
+---
+
+## GET /backend/modules/mensajes/conversacion.php
+
+Returns the full chronological thread between the session user and one other user, ordered oldest message first. Role-based access rules are enforced: a Cliente may only open a thread with their assigned Asesor; an Asesor may only open a thread with an assigned client (or admin/other asesores).
+
+**Required role:** Any authenticated user
+
+**Query parameters**
+
+<ParamField query="id_usuario" type="integer" required>
+  The ID of the other participant in the conversation.
+</ParamField>
+
+<ResponseField name="id_mensaje" type="integer">
+  Unique message identifier.
+</ResponseField>
+
+<ResponseField name="id_remitente" type="integer">
+  User ID of the sender.
+</ResponseField>
+
+<ResponseField name="id_destinatario" type="integer">
+  User ID of the recipient.
+</ResponseField>
+
+<ResponseField name="tipo" type="string">
+  Message type: `Chat interno` or `Ticket`.
+</ResponseField>
+
+<ResponseField name="contenido_texto" type="string">
+  Full text body of the message.
+</ResponseField>
+
+<ResponseField name="ruta_archivo_adjunto" type="string | null">
+  Server path to the attached file, if any.
+</ResponseField>
+
+<ResponseField name="fecha_envio" type="timestamp">
+  UTC timestamp the message was sent.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL
+curl -s \
+  --cookie "PHPSESSID=<your_session_id>" \
+  "https://your-domain.com/backend/modules/mensajes/conversacion.php?id_usuario=5"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Conversación obtenida",
+  "data": [
+    {
+      "id_mensaje": 10,
+      "id_remitente": 5,
+      "id_destinatario": 3,
+      "tipo": "Chat interno",
+      "contenido_texto": "Buenos días, adjunto los estados de cuenta.",
+      "ruta_archivo_adjunto": null,
+      "fecha_envio": "2024-08-14 09:00:00"
+    }
+  ]
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | ID del otro usuario no válido |
+| `400` | No se puede abrir conversación consigo mismo |
+| `403` | No tienes permiso para ver la conversación con este cliente |
+| `403` | Solo puedes conversar con tu asesor asignado |
+| `403` | No tienes un asesor asignado activo |
+| `404` | Usuario no encontrado |
+| `500` | Error en el servidor |
+
+---
+
+## POST /backend/modules/mensajes/enviar.php
+
+Sends a message from the authenticated user to one recipient. The server validates that the sender has the role-based permission to message the destination user before inserting the row.
+
+**Required role:** Any authenticated user
+
+<Tabs>
+  <Tab title="Body Parameters">
+    <ParamField body="id_destinatario" type="integer" required>
+      User ID of the intended recipient. The server validates that this user exists and that the sender is permitted to message them.
+    </ParamField>
+
+    <ParamField body="contenido_texto" type="string" required>
+      Non-empty text body of the message.
+    </ParamField>
+
+    <ParamField body="tipo" type="string">
+      Message category. Allowed values: `Chat interno` (default) or `Ticket`.
+    </ParamField>
+
+    <ParamField body="ruta_archivo_adjunto" type="string">
+      Optional server path to an uploaded attachment. Defaults to `null`.
+    </ParamField>
+  </Tab>
+  <Tab title="Access Rules">
+    | Sender role | Permitted recipients |
+    |-------------|---------------------|
+    | **Admin** | Anyone |
+    | **Asesor** | Admins, other Asesores, and only their actively assigned Clientes |
+    | **Cliente** | Only their currently active assigned Asesor |
+  </Tab>
+</Tabs>
+
+<ResponseField name="id_mensaje" type="integer">
+  Auto-incremented ID of the newly created message row.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL — Chat interno
+curl -s -X POST \
+  --cookie "PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_destinatario": 5,
+    "contenido_texto": "Por favor revisa el archivo adjunto.",
+    "tipo": "Chat interno"
+  }' \
+  "https://your-domain.com/backend/modules/mensajes/enviar.php"
+```
+
+```bash cURL — Ticket
+curl -s -X POST \
+  --cookie "PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_destinatario": 5,
+    "contenido_texto": "Necesito soporte con mi declaración anual.",
+    "tipo": "Ticket"
+  }' \
+  "https://your-domain.com/backend/modules/mensajes/enviar.php"
+```
+</CodeGroup>
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Mensaje enviado exitosamente",
+  "data": {
+    "id_mensaje": 88
+  }
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | Faltan campos requeridos |
+| `400` | Tipo de mensaje no válido |
+| `400` | El mensaje no puede estar vacío |
+| `403` | No tienes permiso para enviar mensajes a este cliente (no está asignado a ti) |
+| `403` | Solo puedes enviar mensajes a tu asesor asignado |
+| `403` | No tienes un asesor asignado activo |
+| `404` | Destinatario no encontrado |
+| `405` | Método no permitido |
+| `500` | Error en el servidor |
+
+---
+
+## POST /backend/modules/mensajes/enviar_masivo.php
+
+Broadcasts a message to multiple users in a single atomic transaction. Only **Admin** users may call this endpoint. Optionally scope recipients by role; if no `roles` array is supplied the message is sent to every user in the platform (roles 1, 2, and 3), excluding the sender.
+
+The server prepends `📢 ` to the `titulo` and concatenates the `contenido` to form the stored `contenido_texto`.
+
+**Required role:** Admin (id_rol = 1)
+
+<ParamField body="titulo" type="string" required>
+  Subject line of the broadcast message. Cannot be empty.
+</ParamField>
+
+<ParamField body="contenido" type="string" required>
+  Body text of the broadcast message. Cannot be empty.
+</ParamField>
+
+<ParamField body="roles" type="integer[]">
+  Array of role IDs to target. Valid values: `1` (Admin), `2` (Asesor), `3` (Cliente). Defaults to `[1, 2, 3]` when omitted or empty.
+</ParamField>
+
+<ResponseField name="message" type="string">
+  Human-readable confirmation including the count of recipients, e.g. `"Mensaje enviado a 34 usuarios"`.
+</ResponseField>
+
+<Warning>
+  This endpoint uses a database transaction. If any individual insert fails, **all** inserts are rolled back and `500` is returned.
+</Warning>
+
+<CodeGroup>
+```bash cURL — All users
+curl -s -X POST \
+  --cookie "PHPSESSID=<admin_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "titulo": "Mantenimiento programado",
+    "contenido": "El portal estará en mantenimiento el sábado de 00:00 a 06:00."
+  }' \
+  "https://your-domain.com/backend/modules/mensajes/enviar_masivo.php"
+```
+
+```bash cURL — Clients only
+curl -s -X POST \
+  --cookie "PHPSESSID=<admin_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "titulo": "Recordatorio de documentos",
+    "contenido": "Recuerde cargar su documentación fiscal antes del día 20.",
+    "roles": [3]
+  }' \
+  "https://your-domain.com/backend/modules/mensajes/enviar_masivo.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Mensaje enviado a 34 usuarios",
+  "data": null
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | Asunto y contenido son requeridos |
+| `403` | Acceso denegado |
+| `405` | Método no permitido |
+| `500` | Error (with rollback) |
+
+---
+
+## POST /backend/modules/mensajes/marcar_leido.php
+
+Marks all unread messages sent **from** a specific user **to** the session user as read (`leida = 1`). Typically called client-side when the user opens a conversation thread.
+
+**Required role:** Any authenticated user
+
+<ParamField body="id_otro_usuario" type="integer" required>
+  The ID of the sender whose messages should be marked as read. Only messages where `id_destinatario` equals the session user and `id_remitente` equals this value are updated.
+</ParamField>
+
+<ResponseField name="afectados" type="integer">
+  Number of message rows that were updated from unread to read.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL
+curl -s -X POST \
+  --cookie "PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{ "id_otro_usuario": 5 }' \
+  "https://your-domain.com/backend/modules/mensajes/marcar_leido.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Mensajes marcados como leídos",
+  "data": {
+    "afectados": 3
+  }
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | ID de usuario inválido |
+| `405` | Método no permitido |
+| `500` | Error |
+
+---
+
+## GET /backend/modules/mensajes/no_leidos.php
+
+Returns the total count of unread messages for the session user — useful for populating notification badges in the UI.
+
+**Required role:** Any authenticated user
+
+**Query parameters:** None
+
+<ResponseField name="no_leidos" type="integer">
+  Total number of unread messages where `id_destinatario` is the session user and `leida = 0`.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL
+curl -s \
+  --cookie "PHPSESSID=<your_session_id>" \
+  "https://your-domain.com/backend/modules/mensajes/no_leidos.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "OK",
+  "data": {
+    "no_leidos": 5
+  }
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `401` | No autenticado |
+| `500` | Error |
+
+---
+
+## GET /backend/modules/mensajes/contactos.php
+
+Returns the list of users the session user is **permitted** to message, according to role-based rules. Results include the user's ID, email, client number, and role name.
+
+**Required role:** Any authenticated user
+
+**Query parameters:** None
+
+<Tabs>
+  <Tab title="Response Fields">
+    <ResponseField name="id_usuario" type="integer">
+      User ID of the contactable user.
+    </ResponseField>
+
+    <ResponseField name="correo" type="string">
+      Email address of the contact.
+    </ResponseField>
+
+    <ResponseField name="numero_cliente" type="string | null">
+      Client number assigned at registration, if applicable.
+    </ResponseField>
+
+    <ResponseField name="nombre_rol" type="string">
+      Human-readable role name from `cat_roles` (e.g. `Admin`, `Asesor`, `Cliente`).
+    </ResponseField>
+  </Tab>
+  <Tab title="Visibility Rules">
+    | Role | Contacts returned |
+    |------|------------------|
+    | **Admin** | All users except themselves |
+    | **Asesor** | Admins + other Asesores + only their actively assigned Clientes |
+    | **Cliente** | Only their single actively assigned Asesor (max 1 result) |
+  </Tab>
+</Tabs>
+
+<CodeGroup>
+```bash cURL
+curl -s \
+  --cookie "PHPSESSID=<your_session_id>" \
+  "https://your-domain.com/backend/modules/mensajes/contactos.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Contactos obtenidos",
+  "data": [
+    {
+      "id_usuario": 5,
+      "correo": "asesor@example.com",
+      "numero_cliente": null,
+      "nombre_rol": "Asesor"
+    },
+    {
+      "id_usuario": 9,
+      "correo": "cliente1@example.com",
+      "numero_cliente": "CLI-0042",
+      "nombre_rol": "Cliente"
+    }
+  ]
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `403` | Rol no reconocido |
+| `405` | Método no permitido |
+| `500` | Error en el servidor |

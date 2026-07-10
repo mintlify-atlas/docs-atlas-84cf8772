@@ -1,0 +1,330 @@
+---
+title: "Payments and Invoicing API Reference"
+sidebarTitle: "Payments"
+description: "Register, retrieve, and update client payments and invoice statuses in PortalHub. Role-filtered listing, service validation, and controlled estado_pago transitions."
+---
+
+The Payments API manages the `pagos_facturacion` table, which tracks monetary transactions between clients and the consultancy. Each payment record links a client, an optional accounting service (`servicios_contables`), a monetary amount, and two independent status fields: `estado_pago` (the payment collection status) and `estado_factura` (the invoicing status).
+
+Clients can view their own payment history. Administrators and Asesors can see all payments and update statuses. Only authenticated users with the correct role can register new payments.
+
+---
+
+## Payment and invoice status reference
+
+| `estado_pago` | `estado_factura` | Description |
+|---|---|---|
+| `Pendiente` | `Pendiente` | Payment has been registered but not yet processed or confirmed. Default state on creation. |
+| `Pagado` | `Pendiente` | Payment confirmed as received. `fecha_pago` is set automatically to `NOW()`. Invoice not yet issued. |
+| `Pagado` | `Emitida` | Payment confirmed and invoice issued to the client. |
+| `Cancelado` | `Pendiente` | Payment was cancelled before collection. |
+
+<Note>
+`estado_pago` and `estado_factura` are independent fields. Updating `estado_pago` via `actualizar_estado.php` does not automatically change `estado_factura`. Manage each field separately if your workflow requires coordinating both.
+</Note>
+
+---
+
+## GET /backend/modules/pagos/listar.php
+
+Return all payment records visible to the authenticated user, ordered by `id_pago DESC`. The response includes joined fields from `servicios_contables` and `cat_servicios` for service context.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+| Caller role | Records returned |
+|---|---|
+| `ROL_ADMIN` (`1`) | All payments in the system |
+| `ROL_ASESOR` (`2`) | All payments in the system |
+| `ROL_CLIENTE` (`3`) | Only payments where `id_cliente = session user` |
+
+### Request
+
+No parameters required.
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/pagos/listar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Pagos obtenidos correctamente",
+  "data": [
+    {
+      "id_pago": 5,
+      "id_cliente": 7,
+      "id_servicio": 3,
+      "monto": "2500.00",
+      "estado_pago": "Pendiente",
+      "estado_factura": "Pendiente",
+      "fecha_pago": null,
+      "estado_servicio": "En proceso",
+      "nombre_servicio": "Declaración Anual"
+    }
+  ]
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_pago" type="integer">
+  Auto-incremented primary key for the payment record.
+</ResponseField>
+<ResponseField name="id_cliente" type="integer">
+  `id_usuario` of the client associated with this payment.
+</ResponseField>
+<ResponseField name="id_servicio" type="integer | null">
+  Foreign key to `servicios_contables`. May be `null` if the payment is not tied to a specific service instance.
+</ResponseField>
+<ResponseField name="monto" type="decimal">
+  Payment amount with two decimal places (e.g., `"2500.00"`).
+</ResponseField>
+<ResponseField name="estado_pago" type="enum">
+  Collection status: `Pendiente`, `Pagado`, or `Cancelado`.
+</ResponseField>
+<ResponseField name="estado_factura" type="enum">
+  Invoice status: `Pendiente` or `Emitida`.
+</ResponseField>
+<ResponseField name="fecha_pago" type="datetime | null">
+  Date and time the payment was confirmed. Set automatically when `estado_pago` is updated to `"Pagado"`. `null` until that transition occurs.
+</ResponseField>
+<ResponseField name="estado_servicio" type="enum | null">
+  Service status from `servicios_contables`: `Pendiente`, `En proceso`, or `Completado`. `null` if no service is linked.
+</ResponseField>
+<ResponseField name="nombre_servicio" type="string | null">
+  Human-readable service name from `cat_servicios`. `null` if no service is linked.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `500` | Error en la consulta |
+
+---
+
+## POST /backend/modules/pagos/registrar.php
+
+Create a new payment record with an initial `estado_pago` of `"Pendiente"`. The referenced `id_servicio` must exist in `servicios_contables`. The `monto` must be a positive numeric value.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Tip>
+Pass `id_servicio` whenever the payment corresponds to a specific accounting service instance. If the payment is standalone (e.g., a consulting retainer), omit `id_servicio` — though the current source requires it; see warning below.
+</Tip>
+
+<Warning>
+The current implementation of `registrar.php` validates that `id_servicio` is not empty (`!$id_servicio`) and returns HTTP 400 if it is absent. While the schema declares `id_servicio` as nullable, the endpoint treats it as required. Always supply a valid `id_servicio`.
+</Warning>
+
+### Request body
+
+<ParamField body="id_cliente" type="integer" required>
+  The `id_usuario` of the client for whom the payment is being registered.
+</ParamField>
+<ParamField body="id_servicio" type="integer" required>
+  A valid `id_servicio` from the `servicios_contables` table. The server verifies existence before inserting.
+</ParamField>
+<ParamField body="monto" type="number" required>
+  The payment amount. Must be a positive numeric value. Stored as `DECIMAL(10,2)`.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/pagos/registrar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cliente": 7,
+    "id_servicio": 3,
+    "monto": 2500.00
+  }'
+```
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Pago registrado correctamente",
+  "data": {
+    "id_pago": 5
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_pago" type="integer">
+  The auto-incremented ID of the newly created payment record.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | Monto no válido |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `404` | Servicio no encontrado |
+| `405` | Método no permitido |
+| `500` | Error al registrar pago |
+
+---
+
+## GET /backend/modules/pagos/detalle.php
+
+Retrieve the full detail of a single payment record, including joined service and service-type information. Clients can only view their own payments; attempting to access another client's payment returns HTTP 403.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+### Query parameters
+
+<ParamField query="id_pago" type="integer" required>
+  The ID of the payment record to retrieve.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X GET "https://your-domain.com/backend/modules/pagos/detalle.php?id_pago=5" \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Detalle de pago obtenido correctamente",
+  "data": {
+    "id_pago": 5,
+    "id_cliente": 7,
+    "id_servicio": 3,
+    "monto": "2500.00",
+    "estado_pago": "Pagado",
+    "estado_factura": "Emitida",
+    "fecha_pago": "2024-06-15 13:30:00",
+    "estado_servicio": "Completado",
+    "nombre_servicio": "Declaración Anual"
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_pago" type="integer">
+  Primary key of the payment.
+</ResponseField>
+<ResponseField name="id_cliente" type="integer">
+  `id_usuario` of the client associated with this payment.
+</ResponseField>
+<ResponseField name="id_servicio" type="integer | null">
+  Foreign key to `servicios_contables`, if applicable.
+</ResponseField>
+<ResponseField name="monto" type="decimal">
+  Payment amount with two decimal places.
+</ResponseField>
+<ResponseField name="estado_pago" type="enum">
+  Current collection status: `Pendiente`, `Pagado`, or `Cancelado`.
+</ResponseField>
+<ResponseField name="estado_factura" type="enum">
+  Current invoice status: `Pendiente` or `Emitida`.
+</ResponseField>
+<ResponseField name="fecha_pago" type="datetime | null">
+  Timestamp when the payment was confirmed. `null` until `estado_pago` transitions to `"Pagado"`.
+</ResponseField>
+<ResponseField name="estado_servicio" type="enum | null">
+  Status of the linked service from `servicios_contables`.
+</ResponseField>
+<ResponseField name="nombre_servicio" type="string | null">
+  Service name from `cat_servicios`.
+</ResponseField>
+
+### Access control
+
+| Session role | Can view |
+|---|---|
+| `ROL_ADMIN` (`1`) | Any payment |
+| `ROL_ASESOR` (`2`) | Any payment |
+| `ROL_CLIENTE` (`3`) | Only payments where `id_cliente = session user` |
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | ID de pago no proporcionado |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | No tiene permisos para ver este pago |
+| `404` | Pago no encontrado |
+| `405` | Método no permitido |
+| `500` | Error al obtener detalle de pago |
+
+---
+
+## POST /backend/modules/pagos/actualizar_estado.php
+
+Update the `estado_pago` of a payment record. When `estado_pago` is set to `"Pagado"`, the server automatically records `fecha_pago = NOW()` in the same UPDATE statement.
+
+**Required role:** Admin (`1`) or Asesor (`2`)
+
+<Note>
+This endpoint updates **only** `estado_pago`. If you also need to update `estado_factura` (e.g., mark an invoice as issued), you must extend this endpoint or handle that update at the database level — the current implementation does not expose `estado_factura` as a writable field through this endpoint.
+</Note>
+
+### Request body
+
+<ParamField body="id_pago" type="integer" required>
+  The ID of the payment record to update.
+</ParamField>
+<ParamField body="estado_pago" type="string" required>
+  The new payment status. Must be one of: `"Pendiente"`, `"Pagado"`, or `"Cancelado"`. Any other value returns HTTP 400.
+</ParamField>
+
+<CodeGroup>
+```bash Mark as paid
+curl -X POST https://your-domain.com/backend/modules/pagos/actualizar_estado.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_pago": 5,
+    "estado_pago": "Pagado"
+  }'
+```
+
+```bash Cancel a payment
+curl -X POST https://your-domain.com/backend/modules/pagos/actualizar_estado.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_pago": 5,
+    "estado_pago": "Cancelado"
+  }'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Estado de pago actualizado correctamente"
+}
+```
+</CodeGroup>
+
+### Automatic `fecha_pago` behaviour
+
+When `estado_pago` is set to `"Pagado"`, the SQL executed is:
+
+```sql
+UPDATE pagos_facturacion
+SET estado_pago = 'Pagado', fecha_pago = NOW()
+WHERE id_pago = ?
+```
+
+For `"Pendiente"` or `"Cancelado"`, `fecha_pago` is left unchanged.
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan campos requeridos |
+| `400` | Estado de pago no válido |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | Acceso denegado. Permisos insuficientes. |
+| `404` | Pago no encontrado |
+| `405` | Método no permitido |
+| `500` | Error al actualizar estado de pago |

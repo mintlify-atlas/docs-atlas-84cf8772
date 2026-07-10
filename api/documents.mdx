@@ -1,0 +1,358 @@
+---
+title: "Documents API — Upload, Download, and Version Files"
+sidebarTitle: "Documents"
+description: "Upload, retrieve, download, and delete client documents in PortalHub. Supports automatic versioning, CFDI/XML detection, and role-based access to assigned client files."
+---
+
+The Documents API manages the `documentos` table, which stores file metadata and references physical files in the `uploads/` directory on the server. Every file upload is scanned for a valid MIME type, versioned automatically by original filename and document type, and linked to a client owner (`id_usuario_propietario`).
+
+Two distinct operations exist for adding a document to the system:
+
+- **`subir.php`** — a full multipart upload that physically moves a file to disk, performs security checks, and inserts a database record in one step.
+- **`registrar.php`** — a utility endpoint that inserts metadata for a document whose file is already present on the server. Useful for backfill or administrative operations.
+
+---
+
+## Versioning
+
+When a file is uploaded via `subir.php`, the server queries for the highest existing `version` value where `id_usuario_propietario`, `id_tipo_doc`, and `nombre_original` all match. The new record receives `version = max + 1`. First uploads start at version `1`. The file is stored on disk under an obfuscated name (`<16-byte hex>_v<version>.<ext>`) to prevent direct path enumeration.
+
+---
+
+## CFDI / XML detection
+
+The `validacion_cfdi` column is a boolean (`tinyint(1)`) that is automatically set to `1` when the uploaded file has an `.xml` extension. CFDI files (Comprobante Fiscal Digital por Internet) are the standard Mexican electronic invoice format. All other file types receive `validacion_cfdi = 0`.
+
+<Note>
+`validacion_cfdi` indicates that the file is an XML document that **may** be a CFDI. No structural XML validation is performed by the upload endpoint itself.
+</Note>
+
+---
+
+## Allowed file types
+
+| Extension | MIME type |
+|---|---|
+| `pdf` | `application/pdf` |
+| `xml` | `text/xml`, `application/xml` |
+| `doc` | `application/msword` |
+| `docx` | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
+| `xls` | `application/vnd.ms-excel` |
+| `xlsx` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
+| `jpg` | `image/jpeg`, `image/pjpeg` |
+| `png` | `image/png` |
+
+Maximum file size: **10 MB**. Both the extension and the real MIME type (detected via `finfo`) must match.
+
+---
+
+## GET /backend/modules/documentos/listar.php
+
+Return document metadata, scoped by the caller's role. Results are ordered by `fecha_subida DESC`.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+| Caller role | Documents returned |
+|---|---|
+| `ROL_ADMIN` (`1`) | All documents in the system |
+| `ROL_ASESOR` (`2`) | Documents owned by clients in the advisor's active `cliente_asesor` assignments |
+| `ROL_CLIENTE` (`3`) | Only documents where `id_usuario_propietario = session user` |
+
+### Request
+
+No parameters required.
+
+<CodeGroup>
+```bash cURL
+curl -X GET https://your-domain.com/backend/modules/documentos/listar.php \
+  -H "Cookie: PHPSESSID=<your_session_id>"
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Documentos obtenidos correctamente",
+  "data": [
+    {
+      "id_documento": 9,
+      "id_usuario_propietario": 7,
+      "id_tipo_doc": 2,
+      "ruta_archivo": "uploads/a3f1c9b0d2e4_v2.pdf",
+      "nombre_original": "declaracion_anual_2023.pdf",
+      "version": 2,
+      "validacion_cfdi": 0,
+      "fecha_subida": "2024-06-10 08:45:00",
+      "nombre_tipo": "Declaración Fiscal",
+      "propietario_correo": "cliente@empresa.com"
+    }
+  ]
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_documento" type="integer">
+  Auto-incremented document identifier.
+</ResponseField>
+<ResponseField name="id_usuario_propietario" type="integer">
+  `id_usuario` of the client who owns this document.
+</ResponseField>
+<ResponseField name="id_tipo_doc" type="integer">
+  Foreign key to `cat_tipos_documentos`.
+</ResponseField>
+<ResponseField name="ruta_archivo" type="string">
+  Server-relative path to the physical file (e.g., `uploads/<hash>_v1.pdf`). Do not expose this path to end-users; use the download endpoint instead.
+</ResponseField>
+<ResponseField name="nombre_original" type="string">
+  The original filename as submitted by the uploader.
+</ResponseField>
+<ResponseField name="version" type="integer">
+  Version number of this file. Starts at `1` and increments each time a file with the same name and type is uploaded for the same owner.
+</ResponseField>
+<ResponseField name="validacion_cfdi" type="integer">
+  `1` if the file is an XML document (potential CFDI); `0` otherwise.
+</ResponseField>
+<ResponseField name="fecha_subida" type="timestamp">
+  Timestamp of when the document was uploaded.
+</ResponseField>
+<ResponseField name="nombre_tipo" type="string">
+  Human-readable document type name from `cat_tipos_documentos`.
+</ResponseField>
+<ResponseField name="propietario_correo" type="string">
+  Email address of the document owner.
+</ResponseField>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `401` | No autorizado. Inicie sesión Primero. |
+| `500` | Error al listar documentos |
+
+---
+
+## POST /backend/modules/documentos/subir.php
+
+Upload a file to the server. This endpoint expects `multipart/form-data`, not JSON. The server validates the file extension and MIME type, calculates the next version number, saves the file under an obfuscated name, inserts a record into `documentos`, and dispatches a notification to the relevant party.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Note>
+This endpoint uses `multipart/form-data`. Do **not** send `Content-Type: application/json`. Form fields and the file must be transmitted as multipart parts.
+</Note>
+
+### Request fields (multipart/form-data)
+
+<ParamField body="archivo" type="file" required>
+  The file to upload. Must be one of the allowed extensions (pdf, xml, doc, docx, xls, xlsx, jpg, png) and must not exceed 10 MB. The real MIME type is validated server-side against the expected type for the given extension.
+</ParamField>
+<ParamField body="id_tipo_doc" type="integer" required>
+  Foreign key to `cat_tipos_documentos`. Identifies the document category (e.g., invoice, tax return).
+</ParamField>
+<ParamField body="id_cliente" type="integer">
+  Required when the caller is an Admin (`ROL_ADMIN = 1`) or Asesor (`ROL_ASESOR = 2`). Specifies which client owns the document. Advisors must have an active `cliente_asesor` assignment for this client.
+</ParamField>
+
+<Note>
+When a `ROL_CLIENTE` user uploads a file, `id_cliente` is ignored — the owner is always set to the session user. Admins and Asesors must supply `id_cliente` explicitly.
+</Note>
+
+<CodeGroup>
+```bash Admin/Asesor uploads for a client
+curl -X POST https://your-domain.com/backend/modules/documentos/subir.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -F "archivo=@/path/to/declaracion_2023.pdf" \
+  -F "id_tipo_doc=2" \
+  -F "id_cliente=7"
+```
+
+```bash Client uploads their own document
+curl -X POST https://your-domain.com/backend/modules/documentos/subir.php \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  -F "archivo=@/path/to/factura.xml" \
+  -F "id_tipo_doc=1"
+```
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Archivo subido correctamente",
+  "data": {
+    "id_documento": 9,
+    "nombre": "declaracion_2023.pdf",
+    "version": 2
+  }
+}
+```
+</CodeGroup>
+
+<ResponseField name="id_documento" type="integer">
+  The ID of the newly created document record.
+</ResponseField>
+<ResponseField name="nombre" type="string">
+  The original filename as received.
+</ResponseField>
+<ResponseField name="version" type="integer">
+  The version number assigned to this upload.
+</ResponseField>
+
+### Notification behaviour
+
+| Uploader role | Notification sent to |
+|---|---|
+| `ROL_CLIENTE` | Active advisor assigned to the client (if any) |
+| `ROL_ASESOR` or `ROL_ADMIN` | The client identified by `id_usuario_propietario` |
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `400` | Faltan datos obligatorios (archivo o tipo de documento) |
+| `400` | El archivo excede el límite de tamaño permitido (10MB) |
+| `400` | Debe especificar el ID del cliente |
+| `400` | Extensión de archivo no permitida |
+| `400` | El contenido del archivo no coincide con su extensión |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | No tiene permiso para subir archivos a este cliente |
+| `405` | Método no permitido |
+| `500` | Error al guardar el archivo |
+| `500` | Error en la base de datos |
+
+---
+
+## POST /backend/modules/documentos/registrar.php
+
+Insert a document metadata record directly into the `documentos` table. The referenced file must already exist on the server. This endpoint does not authenticate via session and is intended for administrative or seeding use — it should not be exposed to end-users in production.
+
+<Warning>
+`registrar.php` does not call `checkAuth()` or `checkRole()`. Restrict access to this endpoint at the web server level (e.g., via IP allowlist or `.htaccess`) in production deployments.
+</Warning>
+
+### Request body
+
+<ParamField body="id_usuario_propietario" type="integer" required>
+  The `id_usuario` of the client who owns this document.
+</ParamField>
+<ParamField body="id_tipo_doc" type="integer" required>
+  Foreign key to `cat_tipos_documentos`.
+</ParamField>
+<ParamField body="ruta_archivo" type="string" required>
+  Server-relative path to the existing file (e.g., `"uploads/factura1.pdf"`).
+</ParamField>
+<ParamField body="version" type="integer" required>
+  Version number to assign to this record.
+</ParamField>
+<ParamField body="validacion_cfdi" type="integer" required>
+  Set to `1` for XML/CFDI files, `0` for all other types.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/documentos/registrar.php \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_usuario_propietario": 1,
+    "id_tipo_doc": 1,
+    "ruta_archivo": "uploads/factura1.pdf",
+    "version": 1,
+    "validacion_cfdi": 0
+  }'
+```
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Documento registrado correctamente",
+  "data": {
+    "id_documento": 10
+  }
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `500` | Error al registrar documento |
+
+---
+
+## GET /backend/modules/documentos/descargar.php
+
+Download a document file by its `id_documento`. The server verifies the caller's permission before streaming the file with `Content-Disposition: attachment`.
+
+**Authentication:** Any authenticated user (`checkAuth`)
+
+<Note>
+The response for a successful download is a raw binary file stream, not a JSON envelope. HTTP headers include `Content-Type: application/octet-stream` and `Content-Disposition: attachment; filename="<nombre_original>"`.
+</Note>
+
+### Query parameters
+
+<ParamField query="id" type="integer" required>
+  The `id_documento` of the file to download.
+</ParamField>
+
+### Access control
+
+| Caller role | Can download |
+|---|---|
+| `ROL_ADMIN` (`1`) | Any document |
+| `ROL_ASESOR` (`2`) | Documents owned by their active assigned clients |
+| `ROL_CLIENTE` (`3`) | Only documents where `id_usuario_propietario = session user` |
+
+<CodeGroup>
+```bash cURL
+curl -X GET "https://your-domain.com/backend/modules/documentos/descargar.php?id=9" \
+  -H "Cookie: PHPSESSID=<your_session_id>" \
+  --output declaracion_2023.pdf
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message (JSON) |
+|---|---|
+| `400` | ID de documento no proporcionado |
+| `401` | No autorizado. Inicie sesión Primero. |
+| `403` | No tiene permisos para descargar este documento |
+| `404` | Documento no encontrado |
+| `404` | Archivo físico no encontrado en el servidor |
+| `500` | Error en el servidor |
+
+---
+
+## POST /backend/modules/documentos/eliminar.php
+
+Delete a document record from the database by its `id_documento`. This endpoint does not authenticate via session and does not remove the physical file from the `uploads/` directory.
+
+<Warning>
+`eliminar.php` does not call `checkAuth()` or `checkRole()`. Restrict access at the server level in production. Additionally, the physical file in `uploads/` is **not** deleted — you must remove orphaned files through a separate administrative process.
+</Warning>
+
+### Request body
+
+<ParamField body="id_documento" type="integer" required>
+  The ID of the document record to delete.
+</ParamField>
+
+<CodeGroup>
+```bash cURL
+curl -X POST https://your-domain.com/backend/modules/documentos/eliminar.php \
+  -H "Content-Type: application/json" \
+  -d '{"id_documento": 9}'
+```
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Documento eliminado correctamente"
+}
+```
+</CodeGroup>
+
+### Error responses
+
+| HTTP | Message |
+|---|---|
+| `500` | Error al eliminar documento |

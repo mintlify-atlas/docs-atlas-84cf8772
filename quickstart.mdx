@@ -1,47 +1,114 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Quickstart: Get PortalHub Up and Running Locally Now"
+sidebarTitle: "Quickstart"
+description: "Clone the repository, configure your database credentials, import the schema, start the server, and log in to PortalHub for the first time."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+This guide walks you through every step required to get a local PortalHub instance running from a fresh clone. You will configure database credentials, initialise the MySQL schema, choose between the PHP built-in server and Docker, and open the login screen in your browser.
 
 ## Prerequisites
 
-Before you begin, you must have:
+Make sure the following tools are available on your machine before you begin:
 
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
+- **PHP 8.0 or higher** — required for the built-in server option and for running backend scripts directly.
+- **MySQL or MariaDB** — a running database server accessible with an admin-level account.
+- **Docker & Docker Compose** *(optional)* — needed only if you prefer the containerised path; Docker Desktop satisfies both requirements on macOS and Windows.
+- **A modern browser** — any browser with ECMAScript 6+ support (Chrome, Firefox, Edge, Safari).
 
-## Get started
+## Setup
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Clone the Repository">
+    Clone the project and enter the application directory:
 
     ```bash
-    npm install your-package
+    git clone <url-del-repositorio>
+    cd consultoria-contable
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
 
-    ```bash
-    your-cli init
+  <Step title="Configure Database Credentials">
+    Open `backend/config/conexion.php` — this file bootstraps a PDO connection using constants defined in `backend/config/config.php`. The constants are resolved from environment variables with sensible defaults:
+
+    ```php
+    define('DB_HOST', getenv('MYSQL_HOST')     ?: 'mysql');
+    define('DB_NAME', getenv('MYSQL_DATABASE') ?: 'consultoria');
+    define('DB_USER', getenv('MYSQL_USER')     ?: 'consultancy');
+    define('DB_PASS', getenv('MYSQL_PASSWORD') ?: 'consultancy123');
     ```
+
+    For a **local (non-Docker) setup**, either export environment variables in your shell or edit `config.php` directly and replace the defaults with your local MySQL credentials.
+
+    For **Docker**, supply the same variables in a `.env` file at the project root — the `mysql` service reads them automatically via `env_file`. See the [Deployment](/deployment) page for the full `.env` reference.
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+
+  <Step title="Initialise the Database">
+    Import the schema to create all tables, indexes, and foreign-key constraints:
 
     ```bash
-    your-cli start
+    mysql -u root -p < database/schema.sql
     ```
+
+    Optionally, seed the database with test users and sample records for each role:
+
+    ```bash
+    mysql -u root -p < database/seed.sql
+    ```
+
+    The `seed.sql` file creates one account per role — **admin**, **asesor**, and **cliente** — so you can explore every part of the portal without creating data manually.
+  </Step>
+
+  <Step title="Start the Server">
+    Choose the option that matches your environment:
+
+    <Tabs>
+      <Tab title="Option A — PHP Built-in Server">
+        Point PHP's built-in web server at the `backend` directory, which acts as the document root for all API endpoints:
+
+        ```bash
+        php -S localhost:8000 -t backend
+        ```
+
+        The server starts immediately — no configuration files required. This option is ideal for quick local development but is not suitable for production.
+      </Tab>
+      <Tab title="Option B — Docker Compose">
+        Make sure a `.env` file with valid database credentials exists in the project root (see [Deployment](/deployment)), then start all three services in detached mode:
+
+        ```bash
+        docker-compose up -d
+        ```
+
+        Docker Compose builds the PHP-FPM image from `docker/php/Dockerfile`, pulls `nginx:latest` and `mysql:8.4`, and connects all three containers on the `portal-network` bridge. Nginx listens on port **80**.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Open PortalHub in Your Browser">
+    Navigate to the login page that corresponds to your chosen server option:
+
+    <Tabs>
+      <Tab title="PHP Built-in Server">
+        ```
+        http://localhost:8000/frontend/pages/auth/login.html
+        ```
+      </Tab>
+      <Tab title="Docker Compose">
+        ```
+        http://localhost/frontend/pages/auth/login.html
+        ```
+      </Tab>
+    </Tabs>
+
+    You should see the PortalHub authentication screen. Use the credentials provided by `seed.sql` to log in with the role you want to explore. Refer to the seed file for the exact email addresses and temporary passwords seeded for the **admin**, **asesor**, and **cliente** accounts.
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## After You Log In
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
+<Note>
+  Any account that has the `require_password_change` flag set to `1` in the `usuarios` table — including all accounts created by an administrator — will be redirected to a mandatory password-change screen on first login. You must set a new personal password before accessing the dashboard.
+</Note>
+
+<Tip>
+  The application timezone defaults to **America/Mexico_City**, set via `date_default_timezone_set()` in `backend/config/config.php` and mirrored by the `ENV TZ=America/Mexico_City` directive in the PHP-FPM Dockerfile. If your MySQL server is in a different timezone, timestamps may appear offset until the server timezone is aligned.
 </Tip>

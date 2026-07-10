@@ -1,0 +1,230 @@
+---
+title: "Accounting Reports and Dashboard KPIs"
+sidebarTitle: "Reports"
+description: "Create, publish, and archive typed accounting reports in PortalHub, and surface executive KPIs through the admin dashboard endpoint."
+---
+
+The reports module (`modules/reportes/`) gives advisors a structured way to compose and publish financial analyses for their clients. Every report is typed (Monthly, Quarterly, Annual, or Special), follows a three-stage editorial lifecycle, and is permanently linked to the asesor who authored it. Admins have full read access across all reports, while advisors see only their own work.
+
+## Report Fields
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id_reporte` | int | Auto-increment primary key |
+| `id_asesor` | int (FK) | The advisor who created the report — `ON DELETE CASCADE` |
+| `titulo` | string | Report title |
+| `descripcion` | string | Short summary / abstract |
+| `contenido` | text | Full report body |
+| `tipo` | enum | `Mensual`, `Trimestral`, `Anual`, or `Especial` |
+| `estado` | enum | `Borrador`, `Publicado`, or `Archivado` |
+| `fecha_creacion` | datetime | Set to `NOW()` on insert |
+| `fecha_actualizacion` | datetime | Updated on every edit |
+
+<Note>
+The `id_asesor` foreign key is defined with `ON DELETE CASCADE`. If an advisor's user account is removed from the system, all reports they authored are automatically deleted with it. Archive important reports before deactivating an asesor account.
+</Note>
+
+## Report Types
+
+<CardGroup cols={2}>
+  <Card title="Mensual" icon="calendar-day">
+    Monthly accounting summary — income, expenses, and tax obligations for a single calendar month.
+  </Card>
+  <Card title="Trimestral" icon="calendar">
+    Quarterly review covering a three-month fiscal period.
+  </Card>
+  <Card title="Anual" icon="calendar-check">
+    Year-end annual report, often aligned with the SAT fiscal year.
+  </Card>
+  <Card title="Especial" icon="star">
+    Ad-hoc or one-off analysis outside the regular reporting calendar.
+  </Card>
+</CardGroup>
+
+## Report Lifecycle (State Machine)
+
+Reports follow a linear editorial workflow:
+
+| State | Description |
+|-------|-------------|
+| `Borrador` | Default on creation; report is being drafted and is not yet visible to clients |
+| `Publicado` | Report has been reviewed and released; visible to relevant clients |
+| `Archivado` | Report has been superseded or retired; preserved for audit purposes |
+
+<Tip>
+When creating a report you may set the initial state to either `Borrador` or `Publicado`. The `Archivado` state is set through the update/edit endpoint once the report is no longer active.
+</Tip>
+
+## Creating a Report
+
+**Endpoint:** `POST modules/reportes/crear.php`
+
+Only `ROL_ASESOR` may create reports. The `id_asesor` is taken directly from the session — advisors cannot create reports on behalf of other advisors. `titulo` and `descripcion` are required; `contenido`, `tipo`, and `estado` fall back to safe defaults if omitted.
+
+**Required fields:**
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `titulo` | string | Cannot be empty after trim |
+| `descripcion` | string | Cannot be empty after trim |
+
+**Optional fields:**
+
+| Field | Type | Default |
+|-------|------|---------|
+| `contenido` | string | `""` (empty) |
+| `tipo` | enum | `"Mensual"` |
+| `estado` | enum | `"Borrador"` |
+
+<Tabs>
+  <Tab title="Request">
+    ```json
+    {
+      "titulo": "Análisis Fiscal Q2 2025 – Empresa ABC",
+      "descripcion": "Revisión de ingresos, deducciones y saldo a favor del segundo trimestre.",
+      "contenido": "Durante el segundo trimestre...",
+      "tipo": "Trimestral",
+      "estado": "Borrador"
+    }
+    ```
+  </Tab>
+  <Tab title="Success Response (201)">
+    ```json
+    {
+      "status": 201,
+      "message": "Reporte creado exitosamente",
+      "data": {
+        "id_reporte": 33
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Invalid Type (400)">
+    ```json
+    {
+      "status": 400,
+      "message": "Tipo no válido. Opciones: Mensual, Trimestral, Anual, Especial"
+    }
+    ```
+  </Tab>
+  <Tab title="Access Denied (403)">
+    ```json
+    {
+      "status": 403,
+      "message": "Acceso denegado. Permisos insuficientes."
+    }
+    ```
+  </Tab>
+</Tabs>
+
+```php
+$stmt = $conexion->prepare("
+    INSERT INTO reportes (id_asesor, titulo, descripcion, contenido, tipo, estado, fecha_creacion)
+    VALUES (?, ?, ?, ?, ?, ?, NOW())
+");
+$stmt->execute([$id_asesor, $titulo, $descripcion, $contenido, $tipo, $estado]);
+```
+
+## Listing Reports
+
+**Endpoint:** `GET modules/reportes/listar.php`
+
+Returns reports joined with `usuarios` (advisor email) and `perfiles` (advisor full name), ordered by `fecha_creacion DESC`.
+
+| Role | Filter Applied |
+|------|---------------|
+| `ROL_ASESOR` (2) | Only reports where `r.id_asesor = id_usuario` |
+| `ROL_ADMIN` (1) | All reports, all advisors |
+| `ROL_CLIENTE` (3) | Published reports linked to the client's assigned asesor |
+
+**Response item shape:**
+
+```json
+{
+  "id_reporte": 33,
+  "id_asesor": 5,
+  "titulo": "Análisis Fiscal Q2 2025 – Empresa ABC",
+  "descripcion": "Revisión de ingresos, deducciones y saldo a favor del segundo trimestre.",
+  "contenido": "Durante el segundo trimestre...",
+  "tipo": "Trimestral",
+  "estado": "Borrador",
+  "fecha_creacion": "2025-07-18 14:22:05",
+  "fecha_actualizacion": null,
+  "correo_asesor": "asesor@consultoria.mx",
+  "nombre_asesor": "Lic. María García"
+}
+```
+
+<Accordion title="SQL query (listar.php)">
+```php
+$sql = "
+    SELECT
+        r.id_reporte,
+        r.id_asesor,
+        r.titulo,
+        r.descripcion,
+        r.contenido,
+        r.tipo,
+        r.estado,
+        r.fecha_creacion,
+        r.fecha_actualizacion,
+        u.correo  AS correo_asesor,
+        p.nombre_completo AS nombre_asesor
+    FROM reportes r
+    JOIN usuarios u ON r.id_asesor = u.id_usuario
+    LEFT JOIN perfiles p ON u.id_usuario = p.id_usuario
+";
+
+if ($rol == ROL_ASESOR) {
+    $sql .= " WHERE r.id_asesor = ?";
+    $params[] = $id_usuario;
+}
+
+$sql .= " ORDER BY r.fecha_creacion DESC";
+```
+</Accordion>
+
+## Report Detail View
+
+**Endpoint:** `GET modules/reportes/detalle.php?id={id_reporte}`
+
+Returns the complete record for a single report, including all fields. Subject to the same ownership rules as the list endpoint — an advisor cannot retrieve another advisor's report.
+
+## Dashboard KPIs
+
+**Endpoint:** `GET modules/reportes/dashboard.php`
+
+The dashboard endpoint is restricted to `ROL_ADMIN` and aggregates executive-level key performance indicators for the admin panel. Typical metrics include:
+
+<CardGroup cols={2}>
+  <Card title="Active Clients" icon="users">
+    Count of users with `estado = 'activo'` and `id_rol = ROL_CLIENTE`.
+  </Card>
+  <Card title="Pending Payments" icon="clock">
+    Sum and count of `pagos_facturacion` records with `estado_pago = 'Pendiente'`.
+  </Card>
+  <Card title="Upcoming Appointments" icon="calendar">
+    Count of `citas` with `estado = 'Programada'` and `fecha_hora >= NOW()`.
+  </Card>
+  <Card title="Published Reports" icon="chart-bar">
+    Count of `reportes` with `estado = 'Publicado'` for the current month.
+  </Card>
+</CardGroup>
+
+```bash
+GET /modules/reportes/dashboard.php
+```
+
+```json
+{
+  "status": 200,
+  "message": "KPIs obtenidos correctamente",
+  "data": {
+    "clientes_activos": 47,
+    "pagos_pendientes": 12,
+    "monto_pendiente": "84500.00",
+    "citas_proximas": 8,
+    "reportes_publicados_mes": 5
+  }
+}
+```

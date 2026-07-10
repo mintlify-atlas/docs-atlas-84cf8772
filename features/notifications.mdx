@@ -1,0 +1,210 @@
+---
+title: "Event Notifications and Broadcast Alerts"
+sidebarTitle: "Notifications"
+description: "Understand how PortalHub delivers in-app notifications for platform events and how admins can broadcast system-wide alerts to all users."
+---
+
+The notifications module (`modules/notificaciones/`) provides a lightweight in-app notification inbox for every user. Notifications are created in two ways: automatically by `NotificationService` when platform events occur (new appointments, uploaded documents, payment updates), and manually by admins or advisors through the dedicated endpoints. All notifications are stored in the `notificaciones` table and are only ever visible to their designated recipient.
+
+## Notification Record Fields
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id_notificacion` | int | Auto-increment primary key |
+| `id_usuario_destino` | int (FK) | The user who will see the notification |
+| `tipo_evento` | string | Free-form event category (e.g. `"Cita"`, `"Documento"`, `"Pago"`, `"sistema"`) |
+| `mensaje_texto` | string | Human-readable notification message |
+| `leida` | bool | `false` by default; set to `true` when the user reads it |
+| `fecha_creacion` | datetime | Timestamp of insertion |
+
+## NotificationService
+
+`NotificationService.php` is a shared PHP class used by other backend modules to fire notifications without repeating database logic. Any module that needs to alert a user simply instantiates the service and calls `notify()`:
+
+```php
+class NotificationService {
+    private $conexion;
+
+    public function __construct($conexion) {
+        $this->conexion = $conexion;
+    }
+
+    public function notify($userId, $type, $message) {
+        try {
+            $stmt = $this->conexion->prepare(
+                "INSERT INTO notificaciones (id_usuario_destino, tipo_evento, mensaje_texto)
+                 VALUES (?, ?, ?)"
+            );
+            return $stmt->execute([$userId, $type, $message]);
+        } catch (PDOException $e) {
+            return false;
+        }
+    }
+}
+```
+
+### When Notifications Are Auto-Created
+
+`NotificationService::notify()` is called automatically in the following scenarios:
+
+<CardGroup cols={2}>
+  <Card title="New Appointment" icon="calendar-plus">
+    When `citas/crear.php` saves a new appointment, the assigned advisor receives a `"Cita"` notification: _"Se ha programado una nueva cita para el: {fecha_hora}"_.
+  </Card>
+  <Card title="Document Uploaded by Client" icon="file-arrow-up">
+    When a client uploads a document via `documentos/subir.php`, their active advisor receives a `"Documento"` notification with the original filename.
+  </Card>
+  <Card title="Document Uploaded by Advisor/Admin" icon="file-circle-check">
+    When an advisor or admin uploads a document to a client's record, the client receives a `"Documento"` notification.
+  </Card>
+  <Card title="Payment Updates" icon="credit-card">
+    Payment status changes can trigger a `"Pago"` notification to the affected client when integrated with `pagos/actualizar_estado.php`.
+  </Card>
+</CardGroup>
+
+## Creating a Single Notification (Manual)
+
+**Endpoint:** `POST modules/notificaciones/crear.php`
+
+Restricted to `ROL_ADMIN` and `ROL_ASESOR`. Allows staff to push a targeted notification to any specific user.
+
+**Required fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id_usuario_destino` | int | Recipient user ID |
+| `tipo_evento` | string | Event category label |
+| `mensaje_texto` | string | Notification message body |
+
+<Tabs>
+  <Tab title="Request">
+    ```json
+    {
+      "id_usuario_destino": 12,
+      "tipo_evento": "Recordatorio",
+      "mensaje_texto": "Recuerde que su declaración trimestral vence el 17 de julio."
+    }
+    ```
+  </Tab>
+  <Tab title="Success Response (201)">
+    ```json
+    {
+      "status": 201,
+      "message": "Notificación creada exitosamente"
+    }
+    ```
+  </Tab>
+  <Tab title="Missing Fields (400)">
+    ```json
+    {
+      "status": 400,
+      "message": "Faltan campos requeridos"
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Bulk Broadcast Notifications (Admin Only)
+
+**Endpoint:** `POST modules/notificaciones/crear_masivo.php`
+
+Only `ROL_ADMIN` may call this endpoint. It creates an identical notification for every user matching the specified role list inside a single database transaction. The `tipo_evento` is automatically set to `'sistema'` for all bulk notifications.
+
+**Required fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `titulo` | string | Short title prepended to the message |
+| `contenido` | string | Body of the notification |
+
+**Optional fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `roles` | int[] | Target role IDs (default: `[1, 2, 3]` — all roles) |
+
+The stored `mensaje_texto` is formatted as:
+
+```
+{titulo}: {contenido}
+```
+
+<Tabs>
+  <Tab title="Request">
+    ```json
+    {
+      "titulo": "Actualización de plataforma",
+      "contenido": "Se han incorporado mejoras de seguridad. Recuerde actualizar su contraseña.",
+      "roles": [3]
+    }
+    ```
+  </Tab>
+  <Tab title="Success Response (200)">
+    ```json
+    {
+      "status": 200,
+      "message": "Notificación enviada a 24 usuarios"
+    }
+    ```
+  </Tab>
+</Tabs>
+
+```php
+$conexion->beginTransaction();
+
+$stmt = $conexion->prepare(
+    "SELECT id_usuario FROM usuarios WHERE id_rol IN ($placeholders)"
+);
+$stmt->execute($roles);
+$usuarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+$insert = $conexion->prepare(
+    "INSERT INTO notificaciones (id_usuario_destino, tipo_evento, mensaje_texto)
+     VALUES (?, 'sistema', ?)"
+);
+
+foreach ($usuarios as $u) {
+    $insert->execute([$u['id_usuario'], $mensaje]);
+}
+
+$conexion->commit();
+```
+
+<Note>
+All inserts in `crear_masivo.php` are wrapped in a transaction. If any insertion fails, `rollBack()` is called and no partial notifications are persisted.
+</Note>
+
+## Listing Notifications
+
+**Endpoint:** `GET modules/notificaciones/listar.php`
+
+Returns all notifications addressed to the logged-in user (`id_usuario_destino = id_usuario`), ordered by `fecha_creacion DESC`. This endpoint powers the portal's notification bell/inbox.
+
+**Response item shape:**
+
+```json
+{
+  "id_notificacion": 501,
+  "id_usuario_destino": 12,
+  "tipo_evento": "Documento",
+  "mensaje_texto": "Se ha subido un nuevo documento a su expediente: declaracion_anual.pdf",
+  "leida": false,
+  "fecha_creacion": "2025-07-15 09:43:01"
+}
+```
+
+## Marking Notifications as Read
+
+**Endpoint:** `POST modules/notificaciones/marcar_leido.php`
+
+Accepts an `id_notificacion` and sets `leida = 1` for the matching record. The endpoint verifies ownership (the notification's `id_usuario_destino` must match the session user) to prevent users from marking each other's notifications read.
+
+```json
+{
+  "id_notificacion": 501
+}
+```
+
+<Tip>
+Poll `listar.php` on a short interval (e.g., every 30 seconds) to keep the unread notification badge in the portal header up to date. Combine with `marcar_leido.php` when the user opens the notification panel to clear the badge count.
+</Tip>

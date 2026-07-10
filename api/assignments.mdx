@@ -1,0 +1,300 @@
+---
+title: "Assignments API — Client–Advisor Management"
+sidebarTitle: "Assignments"
+description: "Manage client-to-advisor assignments in PortalHub: list active portfolios, create or reassign advisors, and audit the full assignment history."
+---
+
+The Assignments API manages the `cliente_asesor` pivot table, which is the authoritative record of which **Asesor** is responsible for each **Cliente** at any point in time. Every assignment has an `estado` of either `activo` or `inactivo`. When a client is reassigned, the previous `activo` row has its `estado` set to `inactivo` and a new `activo` row is inserted — the full history is therefore always preserved and queryable.
+
+Only **Admin** users may create or change assignments. Asesores may read their own active portfolios and audit history. Clientes have no direct access to these endpoints.
+
+<Note>
+  Role IDs: **Admin = 1**, **Asesor = 2**, **Cliente = 3**. All assignment changes automatically trigger a `NotificationService` alert to the affected Client.
+</Note>
+
+---
+
+## Assignment record fields
+
+The following fields appear across multiple endpoints. They map directly to the `cliente_asesor` table columns.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id_asignacion` | `int` | Primary key. Auto-incremented. |
+| `id_cliente` | `int` | FK → `usuarios.id_usuario` (must have `id_rol = 3`) |
+| `id_asesor` | `int` | FK → `usuarios.id_usuario` (must have `id_rol = 2`) |
+| `id_asignador` | `int` | FK → `usuarios.id_usuario` — the Admin who created this row |
+| `fecha_asignacion` | `timestamp` | UTC timestamp set automatically on INSERT |
+| `fecha_fin` | `timestamp \| null` | Set when the assignment becomes `inactivo` |
+| `estado` | `enum` | `activo` or `inactivo` |
+| `motivo_cambio` | `text \| null` | Optional reason for the assignment or reassignment |
+
+---
+
+## GET /backend/modules/asignaciones/listar.php
+
+Returns all currently **active** assignments (`estado = 'activo'`). Admins see every active assignment across all advisors; Asesores see only assignments where they are the advisor.
+
+The response joins `usuarios` and `perfiles` for both the client and the advisor, so display names and contact details are included inline.
+
+**Required role:** Admin or Asesor (id_rol = 1 or 2)
+
+**Query parameters:** None
+
+<ResponseField name="id_asignacion" type="integer">
+  Primary key of the assignment.
+</ResponseField>
+
+<ResponseField name="fecha_asignacion" type="timestamp">
+  UTC timestamp when this assignment was created.
+</ResponseField>
+
+<ResponseField name="id_cliente" type="integer">
+  User ID of the assigned client.
+</ResponseField>
+
+<ResponseField name="correo_cliente" type="string">
+  Email address of the client.
+</ResponseField>
+
+<ResponseField name="numero_cliente" type="string | null">
+  Client number (e.g. `CLI-0042`), if set.
+</ResponseField>
+
+<ResponseField name="nombre_cliente" type="string | null">
+  Full name from `perfiles.nombre_completo` for the client.
+</ResponseField>
+
+<ResponseField name="telefono_cliente" type="string | null">
+  Phone number from `perfiles.telefono` for the client.
+</ResponseField>
+
+<ResponseField name="id_asesor" type="integer">
+  User ID of the assigned advisor.
+</ResponseField>
+
+<ResponseField name="nombre_asesor" type="string | null">
+  Full name from `perfiles.nombre_completo` for the advisor.
+</ResponseField>
+
+<CodeGroup>
+```bash cURL — Admin (all portfolios)
+curl -s \
+  --cookie "PHPSESSID=<admin_session_id>" \
+  "https://your-domain.com/backend/modules/asignaciones/listar.php"
+```
+
+```bash cURL — Asesor (own portfolio only)
+curl -s \
+  --cookie "PHPSESSID=<asesor_session_id>" \
+  "https://your-domain.com/backend/modules/asignaciones/listar.php"
+```
+</CodeGroup>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Cartera de clientes obtenida",
+  "data": [
+    {
+      "id_asignacion": 12,
+      "fecha_asignacion": "2024-06-01 10:00:00",
+      "id_cliente": 9,
+      "correo_cliente": "empresa@example.com",
+      "numero_cliente": "CLI-0009",
+      "nombre_cliente": "Empresa Modelo S.A. de C.V.",
+      "telefono_cliente": "555-1234",
+      "id_asesor": 7,
+      "nombre_asesor": "Ana García"
+    }
+  ]
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `403` | Acceso denegado |
+| `500` | Error en el servidor |
+
+---
+
+## POST /backend/modules/asignaciones/asignar.php
+
+Creates a new active assignment between a client and an advisor. If the client already has an active assignment, it is automatically closed (`estado = 'inactivo'`, `fecha_fin = CURRENT_TIMESTAMP`) before the new row is inserted. The entire operation runs inside a database transaction.
+
+After committing, the server calls `NotificationService::notify()` to send an `"Asignación"` notification to the client.
+
+**Required role:** Admin (id_rol = 1)
+
+<ParamField body="id_cliente" type="integer" required>
+  User ID of the client to assign. The server validates that this user exists and has `id_rol = 3` (Cliente).
+</ParamField>
+
+<ParamField body="id_asesor" type="integer" required>
+  User ID of the advisor to assign. The server validates that this user exists and has `id_rol = 2` (Asesor).
+</ParamField>
+
+<ParamField body="motivo_cambio" type="string">
+  Human-readable reason for the assignment or reassignment. Defaults to `"Asignación inicial"` when omitted.
+</ParamField>
+
+<Warning>
+  Calling this endpoint for a client who already has an active assignment will **close the existing assignment** before creating the new one. The old assignment record is retained in the database with `estado = 'inactivo'` and is fully visible through the history endpoint.
+</Warning>
+
+<Tip>
+  The `id_asignador` column is set automatically from the session — the Admin who makes the HTTP request is recorded as the assigner and cannot be overridden in the request body.
+</Tip>
+
+<CodeGroup>
+```bash cURL — Initial assignment
+curl -s -X POST \
+  --cookie "PHPSESSID=<admin_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cliente": 9,
+    "id_asesor": 7
+  }' \
+  "https://your-domain.com/backend/modules/asignaciones/asignar.php"
+```
+
+```bash cURL — Reassignment with reason
+curl -s -X POST \
+  --cookie "PHPSESSID=<admin_session_id>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "id_cliente": 9,
+    "id_asesor": 11,
+    "motivo_cambio": "El cliente solicitó un asesor con especialidad en IEPS."
+  }' \
+  "https://your-domain.com/backend/modules/asignaciones/asignar.php"
+```
+</CodeGroup>
+
+```json Response 201
+{
+  "status": 201,
+  "message": "Asesor asignado exitosamente",
+  "data": null
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | Faltan campos requeridos (id_cliente, id_asesor) |
+| `400` | El usuario destino no es un Cliente |
+| `400` | El usuario asignado no es un Asesor |
+| `403` | Acceso denegado |
+| `404` | Uno o ambos usuarios no existen |
+| `405` | Método no permitido |
+| `500` | Error en el servidor (with rollback) |
+
+---
+
+## GET /backend/modules/asignaciones/historial.php
+
+Returns the complete assignment history for a given client (and optionally filtered to what the Asesor has access to). Results are ordered by `fecha_asignacion DESC` so the most recent assignment appears first.
+
+Admins may query history for **any** client. Asesores may only retrieve history for clients they have a current or past assignment with. Asesores must supply `id_cliente`.
+
+**Required role:** Admin or Asesor (id_rol = 1 or 2)
+
+**Query parameters**
+
+<ParamField query="id_cliente" type="integer">
+  Filter history to a specific client. Required for Asesor callers. Optional for Admins — when omitted by an Admin the full history across all clients is returned.
+</ParamField>
+
+<ResponseField name="id_asignacion" type="integer">
+  Primary key of the historical assignment row.
+</ResponseField>
+
+<ResponseField name="fecha_asignacion" type="timestamp">
+  UTC timestamp when this assignment was created.
+</ResponseField>
+
+<ResponseField name="fecha_fin" type="timestamp | null">
+  UTC timestamp when this assignment was closed. `null` for the currently active row.
+</ResponseField>
+
+<ResponseField name="estado" type="string">
+  `activo` for the current assignment, `inactivo` for all prior assignments.
+</ResponseField>
+
+<ResponseField name="motivo_cambio" type="string | null">
+  Reason recorded at the time of assignment.
+</ResponseField>
+
+<ResponseField name="correo_asesor" type="string">
+  Email of the Asesor in this historical row.
+</ResponseField>
+
+<ResponseField name="nombre_asesor" type="string | null">
+  Full name from `perfiles.nombre_completo` for that Asesor.
+</ResponseField>
+
+<ResponseField name="correo_asignador" type="string">
+  Email of the Admin who created this assignment row.
+</ResponseField>
+
+<Tabs>
+  <Tab title="Admin — full history">
+    An Admin can retrieve the full timeline for any client, or omit `id_cliente` to retrieve every assignment row across the entire platform (useful for audit exports).
+
+    ```bash
+    curl -s \
+      --cookie "PHPSESSID=<admin_session_id>" \
+      "https://your-domain.com/backend/modules/asignaciones/historial.php?id_cliente=9"
+    ```
+  </Tab>
+  <Tab title="Asesor — own clients">
+    An Asesor must provide `id_cliente` and can only view history for clients who appear in their own `cliente_asesor` rows (active or inactive).
+
+    ```bash
+    curl -s \
+      --cookie "PHPSESSID=<asesor_session_id>" \
+      "https://your-domain.com/backend/modules/asignaciones/historial.php?id_cliente=9"
+    ```
+  </Tab>
+</Tabs>
+
+```json Response 200
+{
+  "status": 200,
+  "message": "Historial de asignaciones obtenido",
+  "data": [
+    {
+      "id_asignacion": 15,
+      "fecha_asignacion": "2024-08-20 08:30:00",
+      "fecha_fin": null,
+      "estado": "activo",
+      "motivo_cambio": "El cliente solicitó un asesor con especialidad en IEPS.",
+      "correo_asesor": "asesor2@example.com",
+      "nombre_asesor": "Carlos López",
+      "correo_asignador": "admin@example.com"
+    },
+    {
+      "id_asignacion": 12,
+      "fecha_asignacion": "2024-06-01 10:00:00",
+      "fecha_fin": "2024-08-20 08:29:55",
+      "estado": "inactivo",
+      "motivo_cambio": "Asignación inicial",
+      "correo_asesor": "asesor@example.com",
+      "nombre_asesor": "Ana García",
+      "correo_asignador": "admin@example.com"
+    }
+  ]
+}
+```
+
+**Error responses**
+
+| Code | Message |
+|------|---------|
+| `400` | Debe especificar un id_cliente |
+| `403` | Acceso denegado |
+| `500` | Error en el servidor |

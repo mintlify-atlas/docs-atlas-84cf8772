@@ -1,0 +1,287 @@
+---
+title: "PortalHub Advisor Guide: Managing Clients & Reports"
+sidebarTitle: "Advisor Guide"
+description: "Step-by-step reference for PortalHub asesores covering client portfolios, appointment management, document review, report authoring, and direct messaging."
+---
+
+Advisors (asesores) are the primary service providers in PortalHub. Once an administrator assigns a client to an advisor, the advisor gains a dedicated view of that client's documents, appointments, and payment activity, and becomes the client's main point of contact for all accounting matters. This guide covers every workflow an advisor will encounter on the platform.
+
+## Capabilities Overview
+
+<CardGroup cols={2}>
+  <Card title="Client Portfolio" icon="briefcase">
+    View the full list of clients assigned to you and access each client's profile and activity.
+  </Card>
+  <Card title="Appointment Management" icon="calendar">
+    Review upcoming appointments, reschedule sessions, and cancel with a documented reason.
+  </Card>
+  <Card title="Document Review" icon="file-text">
+    Browse, download, and validate client-uploaded fiscal documents including CFDI XML files.
+  </Card>
+  <Card title="Reports" icon="chart-line">
+    Author Mensual, Trimestral, Anual, and Especial reports that follow the Borrador → Publicado → Archivado lifecycle.
+  </Card>
+  <Card title="Messaging" icon="message-circle">
+    Communicate with assigned clients via direct messages, including bulk messages to multiple clients at once.
+  </Card>
+  <Card title="Profile" icon="user">
+    Keep your professional profile — specialty, biography, and contact details — up to date.
+  </Card>
+</CardGroup>
+
+---
+
+## Client Portfolio
+
+Your client list is automatically populated by administrator-created assignments. You cannot add or remove clients yourself; contact an administrator to update your assignments.
+
+### Viewing Your Clients
+
+```http
+GET /backend/modules/asignaciones/listar.php
+```
+
+The endpoint returns all active (`estado = 'activo'`) `cliente_asesor` records where `id_asesor` matches your session. Each record includes the client's `id_usuario`, their `numero_cliente` reference, the assignment start date, and the `motivo_cambio` recorded at the time of assignment.
+
+```http
+GET /backend/modules/usuarios/listar.php
+```
+
+Use this endpoint (also available to advisors) to resolve client IDs into full email and status details. The response returns every user you are authorised to see, including their `nombre_rol`, `estado`, and `fecha_registro`.
+
+<Accordion title="Client assignment fields">
+
+| Field | Description |
+|-------|-------------|
+| `id_asignacion` | Unique identifier for the assignment record |
+| `id_cliente` | The client's `id_usuario` |
+| `id_asesor` | Your `id_usuario` |
+| `motivo_cambio` | Reason the admin recorded when making the assignment |
+| `estado` | `activo` — only active assignments are shown in your view |
+| `fecha_inicio` | When the assignment was created |
+
+</Accordion>
+
+---
+
+## Appointment Management
+
+All appointments are scoped to your advisor ID. The system only returns citas where `id_asesor` matches your session, so you always see a focused view of your own schedule.
+
+### Listing Your Appointments
+
+```http
+GET /backend/modules/citas/listar.php
+```
+
+Returns appointments ordered by `fecha_hora` descending. Each record includes:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id_cita` | int | Appointment identifier |
+| `id_cliente` | int | Client who booked the appointment |
+| `fecha_hora` | datetime | Scheduled date and time |
+| `estado` | enum | `Programada` · `Reprogramada` · `Cancelada` |
+| `motivo_cancelacion` | varchar | Populated when an appointment is cancelled |
+
+### Rescheduling an Appointment
+
+When a client needs to move their session, use the modify endpoint to update `fecha_hora`. The backend automatically checks for scheduling conflicts before accepting the change.
+
+<Steps>
+  <Step title="Identify the appointment">
+    Note the `id_cita` from your appointment list.
+  </Step>
+  <Step title="Submit the new date and time">
+    ```json
+    // POST /backend/modules/citas/modificar.php
+    {
+      "id_cita": 42,
+      "fecha_hora": "2025-09-15 10:00:00"
+    }
+    ```
+  </Step>
+  <Step title="Confirm the change">
+    A `200 OK` response with `"Cita modificada correctamente"` confirms success. If the new slot conflicts with another appointment in your calendar, you will receive `HTTP 409` and must choose a different time.
+  </Step>
+</Steps>
+
+<Note>
+  Cancelled appointments (`estado = 'Cancelada'`) cannot be rescheduled. If a client needs to reinstate a cancelled session, they must book a new appointment from their dashboard.
+</Note>
+
+### Cancelling an Appointment
+
+```json
+// POST /backend/modules/citas/cancelar.php
+{
+  "id_cita": 42,
+  "motivo_cancelacion": "El cliente solicitó cancelación por viaje imprevisto."
+}
+```
+
+The `motivo_cancelacion` field is stored on the record and visible to the client. Provide a clear, professional reason whenever you cancel a session.
+
+---
+
+## Document Review
+
+Clients upload fiscal documents directly through their dashboard. As their advisor, you can browse, validate, and download any document in their expediente.
+
+### Listing Client Documents
+
+```http
+GET /backend/modules/documentos/listar.php
+```
+
+The response is filtered to documents belonging to your assigned clients. Each document record includes:
+
+| Field | Description |
+|-------|-------------|
+| `id_documento` | Unique document ID |
+| `nombre_original` | The filename the client uploaded |
+| `id_tipo_doc` | FK into `cat_tipos_documentos` catalog |
+| `version` | Integer version counter — increments automatically when a new file with the same name and type is uploaded |
+| `validacion_cfdi` | `1` if the file is an XML document (auto-detected); `0` otherwise |
+| `fecha_subida` | Upload timestamp |
+
+### Document Types
+
+Document types are defined in the `cat_tipos_documentos` catalog table and determine how documents are categorised in the portal. Common types include tax returns, invoices, supporting receipts, and legal records. Advisors see the human-readable `nombre_tipo` label resolved from the catalog.
+
+### CFDI Validation
+
+When a client uploads an `.xml` file the system automatically sets `validacion_cfdi = 1`, flagging it as a potential CFDI electronic invoice. As the advisor, you should review XML documents promptly to confirm they are well-formed CFDI files before processing the client's returns.
+
+### Downloading a Document
+
+```http
+GET /backend/modules/documentos/descargar.php?id=88
+```
+
+The server streams the file with the original filename in the `Content-Disposition` header. Your session must correspond to the assigned advisor of the document's owner, otherwise the endpoint returns `HTTP 403`.
+
+### Uploading a Document on Behalf of a Client
+
+Advisors can also upload documents to a client's expediente directly, provided the active assignment exists.
+
+```bash
+# multipart/form-data
+POST /backend/modules/documentos/subir.php
+  archivo    = <file>
+  id_tipo_doc = 2
+  id_cliente  = 15        # Required for asesor uploads
+```
+
+Accepted formats: **PDF, XML, DOC, DOCX, XLS, XLSX, JPG, PNG** (maximum 10 MB per file). After a successful upload the client receives an automatic in-portal notification.
+
+---
+
+## Reports
+
+Advisors are the **only** users who can author reports. Reports follow a defined lifecycle and are visible to administrators once published.
+
+### Creating a Report
+
+```json
+// POST /backend/modules/reportes/crear.php
+{
+  "titulo": "Cierre Trimestral Q3 2025",
+  "descripcion": "Resumen ejecutivo del tercer trimestre para el cliente Grupo Nieto S.A.",
+  "contenido": "Durante el tercer trimestre se procesaron 48 facturas de ingreso...",
+  "tipo": "Trimestral",
+  "estado": "Borrador"
+}
+```
+
+#### Valid Values
+
+| Field | Accepted values |
+|-------|----------------|
+| `tipo` | `Mensual` · `Trimestral` · `Anual` · `Especial` |
+| `estado` | `Borrador` · `Publicado` |
+
+Both `titulo` and `descripcion` are required. `contenido` is optional extended text. `tipo` defaults to `Mensual` and `estado` defaults to `Borrador` if omitted.
+
+### Report Lifecycle
+
+<Steps>
+  <Step title="Borrador">
+    The initial state. The report is saved but not yet visible to administrators in the reports listing. Use this state while you are still drafting.
+  </Step>
+  <Step title="Publicado">
+    The report becomes visible to admins in `/backend/modules/reportes/listar.php`. Set `estado = 'Publicado'` when the report is final and ready for review.
+  </Step>
+  <Step title="Archivado">
+    Reports that are no longer actively referenced can be archived. Archived reports are retained for historical purposes but filtered out of the default listing view.
+  </Step>
+</Steps>
+
+### Viewing Your Reports
+
+```http
+GET /backend/modules/reportes/listar.php
+```
+
+Returns reports where `id_asesor` matches your session. The admin-facing version of this endpoint returns reports from all advisors.
+
+---
+
+## Messaging
+
+### Direct Messages
+
+Send a message to any client in your portfolio through the internal inbox:
+
+```json
+// POST /backend/modules/mensajes/enviar.php
+{
+  "id_destinatario": 15,
+  "contenido_texto": "Su declaración mensual de agosto ya está lista para revisión."
+}
+```
+
+Messages are stored in the `mensajes` table with `tipo = 'Chat interno'`. To retrieve a conversation thread:
+
+```http
+GET /backend/modules/mensajes/conversacion.php?id_contacto=15
+```
+
+### Bulk Messages to Multiple Clients
+
+If you need to send the same message to several of your clients simultaneously, use the same endpoint the admin uses but scope the `roles` to clients only:
+
+<Note>
+  Direct bulk-to-all messaging via `enviar_masivo.php` is restricted to `ROL_ADMIN`. To message multiple specific clients, send individual messages to each `id_destinatario`, or ask an administrator to send a system-wide broadcast.
+</Note>
+
+<Tip>
+  Keep an eye on the unread message badge (🔴) that appears on the **Inbox** icon in the sidebar navigation. The badge count is driven by `GET /backend/modules/mensajes/no_leidos.php` and refreshes automatically. Clients expect timely responses, so clear your unread messages regularly.
+</Tip>
+
+---
+
+## Profile
+
+Your profile is visible to clients and administrators and represents your professional identity in the portal.
+
+### Updating Your Profile
+
+```json
+// POST /backend/modules/perfil/actualizar.php
+{
+  "nombre_completo": "Lic. Carmen Soto Vega",
+  "telefono": "+52 55 4321 8765",
+  "especialidad": "Contabilidad Fiscal y Nómina",
+  "biografia": "Contadora pública certificada con 12 años de experiencia en fiscalización de PYMES."
+}
+```
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `nombre_completo` | ✅ | Displayed across all advisor-facing pages |
+| `telefono` | ❌ | Contact number shown to assigned clients |
+| `especialidad` | ❌ | Your accounting specialisation |
+| `biografia` | ❌ | Short professional bio displayed on your profile card |
+
+Profile data is upserted: if no profile row exists for your `id_usuario` it is created; subsequent calls update the existing record. Upload a profile photo via `POST /backend/modules/perfil/actualizar.php` using a `multipart/form-data` request that includes a `foto_perfil` file field.
